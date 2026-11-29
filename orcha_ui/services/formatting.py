@@ -85,6 +85,7 @@ def summarise_run_times(run_times: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "module_idk": module_idk,
                 "module_type": run_time.get("module_type", "N/A"),
                 "module_entity": run_time.get("module_entity", "N/A"),
+                "module_tables": {},
                 "start_times": [],
                 "end_times": [],
                 "durations": [],
@@ -92,6 +93,15 @@ def summarise_run_times(run_times: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "retry_exceptions": [],
                 "count": 0,
             }
+        for table in run_time.get("module_tables") or []:
+            if not isinstance(table, dict) or not table.get("name"):
+                continue
+            reference = {
+                "schema": str(table["schema"]) if table.get("schema") is not None else None,
+                "name": str(table["name"]),
+            }
+            key = (reference["schema"], reference["name"])
+            grouped[module_idk]["module_tables"].setdefault(key, reference)
         grouped[module_idk]["start_times"].append(run_time.get("start_time_posix", 0))
         grouped[module_idk]["end_times"].append(run_time.get("end_time_posix", 0))
         grouped[module_idk]["durations"].append(run_time.get("duration_seconds", 0))
@@ -111,6 +121,10 @@ def summarise_run_times(run_times: list[dict[str, Any]]) -> list[dict[str, Any]]
             "module_idk": module_idk,
             "module_type": data["module_type"],
             "module_entity": data["module_entity"],
+            "module_tables": sorted(
+                data["module_tables"].values(),
+                key=lambda table: (table["schema"] or "", table["name"]),
+            ),
             "min_start_time": dt.fromtimestamp(min_start).strftime("%Y-%m-%d %H:%M:%S"),
             "max_end_time": dt.fromtimestamp(max_end).strftime("%Y-%m-%d %H:%M:%S"),
             "total_duration_seconds": round(total_duration, 3),

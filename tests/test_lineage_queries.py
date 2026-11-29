@@ -1,4 +1,22 @@
-from orcha_ui.services.queries import apply_lineage_focus, build_lineage_flow, build_lineage_path_rows
+from types import SimpleNamespace
+
+import pandas as pd
+from orcha_ui.services.formatting import summarise_run_times
+from orcha_ui.services.queries import (
+    apply_lineage_focus,
+    build_lineage_flow,
+    build_lineage_model,
+    build_lineage_path_rows,
+)
+from sqlalchemy import Column, Integer, MetaData, Table
+
+from orcha.core import module_base
+from orcha.core.module_base import (
+    DatabaseEntity,
+    DatabaseSink,
+    PythonEntity,
+    PythonSource,
+)
 
 
 def _node(node_id: int, label: str, subtype: str) -> dict:
@@ -88,6 +106,74 @@ def test_long_lineage_jump_routes_outside_real_nodes() -> None:
     focused_nodes, focused_edges = apply_lineage_focus(nodes, edges, "7")
     assert all(node["style"]["opacity"] == 0 for node in focused_nodes if node["data"].get("routing"))
     assert sum("markerEnd" in edge for edge in focused_edges if "-route-" in edge["id"]) == 1
+
+
+def test_tableless_entity_edges_skip_table_nodes_and_routing_nodes() -> None:
+    model = {
+        "nodes": [
+            {"id": 0, "label": "root"},
+            _node(1, "tableless-entity", "entity"),
+            _node(2, "tabular-entity", "entity"),
+            {**_node(3, "orders", "table"), "kind": "table"},
+            _node(4, "shared-read", "source"),
+        ],
+        "task_links": [
+            {"source": 1, "target": 4, "task": "7", "tasks": ["7"]},
+            {"source": 2, "target": 3, "task": "8", "tasks": ["8"]},
+            {"source": 3, "target": 4, "task": "8", "tasks": ["8"]},
+        ],
+        "task_order": ["7", "8"],
+        "palette": ["#0ea5e9", "#ec4899"],
+    }
+
+    nodes, edges = build_lineage_flow(model)
+
+    assert any(node["data"]["label"] == "orders" for node in nodes)
+    assert not any(
+        node["data"].get("routing")
+        and {"7"} <= set(node["data"].get("tasks", []))
+        for node in nodes
+    )
+    assert sum(edge["id"].startswith("e1-4") for edge in edges) == 1
+
+
+def test_source_and_sink_tables_have_dedicated_columns() -> None:
+    model = {
+        "nodes": [
+            {"id": 0, "label": "root"},
+            _node(1, "source-entity", "entity"),
+            {**_node(2, "source-table", "table"), "kind": "table"},
+            _node(3, "read", "source"),
+            _node(4, "transform", "mid"),
+            _node(5, "write", "sink"),
+            {**_node(6, "sink-table", "table"), "kind": "table"},
+            _node(7, "sink-entity", "entity"),
+        ],
+        "task_links": [
+            {"source": 1, "target": 2, "task": "7", "tasks": ["7"]},
+            {"source": 2, "target": 3, "task": "7", "tasks": ["7"]},
+            {"source": 3, "target": 4, "task": "7", "tasks": ["7"]},
+            {"source": 4, "target": 5, "task": "7", "tasks": ["7"]},
+            {"source": 5, "target": 6, "task": "7", "tasks": ["7"]},
+            {"source": 6, "target": 7, "task": "7", "tasks": ["7"]},
+        ],
+        "task_order": ["7"],
+        "palette": ["#0ea5e9"],
+    }
+
+    nodes, _edges = build_lineage_flow(model)
+    x_by_label = {
+        node["data"]["label"]: node["position"]["x"]
+        for node in nodes
+        if not node["data"].get("routing")
+    }
+
+    assert x_by_label["source-entity"] < x_by_label["source-table"]
+    assert x_by_label["source-table"] < x_by_label["read"]
+    assert x_by_label["read"] < x_by_label["transform"]
+    assert x_by_label["transform"] < x_by_label["write"]
+    assert x_by_label["write"] < x_by_label["sink-table"]
+    assert x_by_label["sink-table"] < x_by_label["sink-entity"]
 
 
 def test_task_edges_stagger_target_nodes_by_the_same_offset() -> None:
@@ -229,3 +315,230 @@ def test_deep_lineage_chain_does_not_recurse() -> None:
     assert len(nodes) == node_count
     assert len(edges) == node_count - 1
     assert nodes[-1]["position"]["x"] > nodes[0]["position"]["x"]
+
+
+def test_module_table_references_are_written_to_successful_run_timing(monkeypatch) -> None:
+    orders = Table("orders", MetaData(schema="app"), Column("id", Integer))
+    order_items = Table("order_items", MetaData(schema="app"), Column("id", Integer))
+    entity = PythonEntity(
+        module_idk="source_app",
+        description="source",
+        user_name="",
+        password="",
+    )
+    source = PythonSource(
+        module_idk="extract_orders:read",
+        description="read",
+        data_entity=entity,
+        function=lambda _entity: pd.DataFrame({"id": [1]}),
+        tables=[orders, order_items],
+    )
+    stored = []
+    monkeypatch.setattr(module_base.kvdb, "get", lambda **_kwargs: [])
+    monkeypatch.setattr(
+        module_base.kvdb,
+        "store",
+        lambda **kwargs: stored.append(kwargs["value"]),
+    )
+
+    source.get()
+
+    assert stored[-1][-1]["module_tables"] == [
+        {"schema": "app", "name": "orders"},
+        {"schema": "app", "name": "order_items"},
+    ]
+
+
+def test_sink_table_reference_is_serialised() -> None:
+    table = Table("fct_orders", MetaData(schema="analytics"), Column("id", Integer))
+    sink = DatabaseSink(
+        module_idk="extract_orders:write",
+        description="write",
+        data_entity=DatabaseEntity(
+            module_idk="warehouse",
+            description="warehouse",
+            user_name="",
+            password="",
+            host="localhost",
+            port=5432,
+            database_name="warehouse",
+        ),
+        table=table,
+    )
+
+    assert module_base._module_table_references(sink) == [
+        {"schema": "analytics", "name": "fct_orders"}
+    ]
+
+
+def test_run_time_summary_preserves_union_of_module_tables() -> None:
+    summary = summarise_run_times(
+        [
+            {
+                "module_idk": "read",
+                "module_type": "SourceBase",
+                "module_entity": "source",
+                "module_tables": [{"schema": "app", "name": "orders"}],
+                "start_time_posix": 1,
+                "end_time_posix": 2,
+                "duration_seconds": 1,
+            },
+            {
+                "module_idk": "read",
+                "module_type": "SourceBase",
+                "module_entity": "source",
+                "module_tables": [{"schema": "app", "name": "order_items"}],
+                "start_time_posix": 2,
+                "end_time_posix": 3,
+                "duration_seconds": 1,
+            },
+        ]
+    )
+
+    assert summary[0]["module_tables"] == [
+        {"schema": "app", "name": "order_items"},
+        {"schema": "app", "name": "orders"},
+    ]
+
+
+def test_lineage_model_places_many_source_tables_and_one_sink_table(monkeypatch) -> None:
+    task = SimpleNamespace(task_idk="7", name="Sync orders")
+    latest_run = SimpleNamespace(
+        output={
+            "run_times": [
+                {
+                    "module_idk": "extract",
+                    "module_type": "SourceBase",
+                    "module_entity": "source_app",
+                    "module_tables": [
+                        {"schema": "app", "name": "orders"},
+                        {"schema": "app", "name": "order_items"},
+                    ],
+                    "start_time_posix": 1,
+                    "end_time_posix": 2,
+                    "duration_seconds": 1,
+                },
+                {
+                    "module_idk": "transform",
+                    "module_type": "TransformBase",
+                    "module_entity": None,
+                    "module_tables": [],
+                    "start_time_posix": 2,
+                    "end_time_posix": 3,
+                    "duration_seconds": 1,
+                },
+                {
+                    "module_idk": "write",
+                    "module_type": "SinkBase",
+                    "module_entity": "warehouse",
+                    "module_tables": [
+                        {"schema": "analytics", "name": "fct_orders"}
+                    ],
+                    "start_time_posix": 3,
+                    "end_time_posix": 4,
+                    "duration_seconds": 1,
+                },
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        "orcha_ui.services.queries.tasks.TaskItem.get_all",
+        lambda: [task],
+    )
+    monkeypatch.setattr(
+        "orcha_ui.services.queries.tasks.RunItem.get_latest",
+        lambda *, task, status: latest_run,
+    )
+
+    model = build_lineage_model()
+    labels = {node["id"]: node["label"] for node in model["nodes"]}
+    edge_labels = {
+        (labels[link["source"]], labels[link["target"]])
+        for link in model["task_links"]
+    }
+
+    assert sum(node["subtype"] == "table" for node in model["nodes"]) == 3
+    assert ("source_app", "app.orders") in edge_labels
+    assert ("source_app", "app.order_items") in edge_labels
+    assert ("app.orders", "extract") in edge_labels
+    assert ("app.order_items", "extract") in edge_labels
+    assert ("write", "analytics.fct_orders") in edge_labels
+    assert ("analytics.fct_orders", "warehouse") in edge_labels
+    assert ("source_app", "extract") not in edge_labels
+    assert ("write", "warehouse") not in edge_labels
+
+
+def test_lineage_model_keeps_old_entity_fallback_without_table_metadata(monkeypatch) -> None:
+    task = SimpleNamespace(task_idk="8", name="Legacy sync")
+    latest_run = SimpleNamespace(
+        output={
+            "run_times_summary": [
+                {
+                    "module_idk": "read",
+                    "module_type": "SourceBase",
+                    "module_entity": "source_app",
+                },
+                {
+                    "module_idk": "write",
+                    "module_type": "SinkBase",
+                    "module_entity": "warehouse",
+                },
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        "orcha_ui.services.queries.tasks.TaskItem.get_all",
+        lambda: [task],
+    )
+    monkeypatch.setattr(
+        "orcha_ui.services.queries.tasks.RunItem.get_latest",
+        lambda *, task, status: latest_run,
+    )
+
+    model = build_lineage_model()
+    labels = {node["id"]: node["label"] for node in model["nodes"]}
+    edge_labels = {
+        (labels[link["source"]], labels[link["target"]])
+        for link in model["task_links"]
+    }
+
+    assert not any(node["subtype"] == "table" for node in model["nodes"])
+    assert ("source_app", "read") in edge_labels
+    assert ("write", "warehouse") in edge_labels
+
+
+def test_lineage_model_omits_explicit_empty_table_lists(monkeypatch) -> None:
+    task = SimpleNamespace(task_idk="9", name="Tableless source")
+    latest_run = SimpleNamespace(
+        output={
+            "run_times_summary": [
+                {
+                    "module_idk": "read",
+                    "module_type": "SourceBase",
+                    "module_entity": "web_api",
+                    "module_tables": [],
+                },
+                {
+                    "module_idk": "write",
+                    "module_type": "SinkBase",
+                    "module_entity": "warehouse",
+                    "module_tables": [],
+                },
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        "orcha_ui.services.queries.tasks.TaskItem.get_all",
+        lambda: [task],
+    )
+    monkeypatch.setattr(
+        "orcha_ui.services.queries.tasks.RunItem.get_latest",
+        lambda *, task, status: latest_run,
+    )
+
+    model = build_lineage_model()
+
+    assert not any(node["subtype"] == "table" for node in model["nodes"])
+    nodes, flow_nodes = build_lineage_flow(model)
+    assert not any(node["data"].get("routing") for node in nodes)
+    assert all("route-" not in edge["id"] for edge in flow_nodes)

@@ -73,6 +73,7 @@ NODE_KIND_COLORS = {
     "root": "#e2e8f0",
     "module": "#0f172a",
     "entity": "#0ea5e9",
+    "table": "#0891b2",
     "source": "#06b6d4",
     "sink": "#14b8a6",
     "mid": "#334155",

@@ -4,6 +4,7 @@ import colorsys
 import heapq
 import json
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime as dt
 from datetime import timedelta as td
 from typing import Any
@@ -926,36 +927,104 @@ def build_lineage_model(selected_task_ids: set[str] | None = None) -> dict[str, 
             module_idk = entry.get("module_idk")
             module_type = entry.get("module_type")
             module_entity = entry.get("module_entity")
+            module_tables = entry.get("module_tables") or []
             if not module_idk:
                 continue
 
             if _is_source(module_type):
                 module_key = f"module:source:{module_idk}"
-                ensure_node(module_key, label=str(module_idk), kind="module", subtype="source", group=task_group)
+                ensure_node(
+                    module_key,
+                    label=str(module_idk),
+                    kind="module",
+                    subtype="source",
+                    group=task_group,
+                )
                 if module_entity:
-                    # Source-side copy of the entity, pinned to the far left.
                     entity_key = f"entity:source:{module_entity}"
-                    ensure_node(entity_key, label=str(module_entity), kind="entity", subtype="entity", group=task_group)
-                    add_edge(entity_key, module_key, task_group)
+                    ensure_node(
+                        entity_key,
+                        label=str(module_entity),
+                        kind="entity",
+                        subtype="entity",
+                        group=task_group,
+                    )
+                    table_keys = _ensure_table_nodes(
+                        module_tables,
+                        role="source",
+                        entity=str(module_entity),
+                        task_group=task_group,
+                        ensure_node=ensure_node,
+                    )
+                    if table_keys:
+                        for table_key in table_keys:
+                            add_edge(entity_key, table_key, task_group)
+                            add_edge(table_key, module_key, task_group)
+                    else:
+                        add_edge(entity_key, module_key, task_group)
+                else:
+                    for table_key in _ensure_table_nodes(
+                        module_tables,
+                        role="source",
+                        entity="",
+                        task_group=task_group,
+                        ensure_node=ensure_node,
+                    ):
+                        add_edge(table_key, module_key, task_group)
                 source_keys.append(module_key)
                 continue
 
             if _is_sink(module_type):
                 module_key = f"module:sink:{module_idk}"
-                ensure_node(module_key, label=str(module_idk), kind="module", subtype="sink", group=task_group)
+                ensure_node(
+                    module_key,
+                    label=str(module_idk),
+                    kind="module",
+                    subtype="sink",
+                    group=task_group,
+                )
                 if module_entity:
-                    # Sink-side copy of the entity, pinned to the far right. An
-                    # entity used by both a source and a sink is deliberately drawn
-                    # twice (entity:source:* on the left, entity:sink:* on the
-                    # right) so edges never have to wrap back across the diagram.
                     entity_key = f"entity:sink:{module_entity}"
-                    ensure_node(entity_key, label=str(module_entity), kind="entity", subtype="entity", group=task_group)
-                    add_edge(module_key, entity_key, task_group)
+                    ensure_node(
+                        entity_key,
+                        label=str(module_entity),
+                        kind="entity",
+                        subtype="entity",
+                        group=task_group,
+                    )
+                    table_keys = _ensure_table_nodes(
+                        module_tables,
+                        role="sink",
+                        entity=str(module_entity),
+                        task_group=task_group,
+                        ensure_node=ensure_node,
+                    )
+                    if table_keys:
+                        for table_key in table_keys:
+                            add_edge(module_key, table_key, task_group)
+                            add_edge(table_key, entity_key, task_group)
+                    else:
+                        add_edge(module_key, entity_key, task_group)
+                else:
+                    for table_key in _ensure_table_nodes(
+                        module_tables,
+                        role="sink",
+                        entity="",
+                        task_group=task_group,
+                        ensure_node=ensure_node,
+                    ):
+                        add_edge(module_key, table_key, task_group)
                 sink_keys.append(module_key)
                 continue
 
             module_key = f"module:mid:{task.task_idk}:{module_idk}:{index}"
-            ensure_node(module_key, label=str(module_idk), kind="module", subtype="mid", group=task_group)
+            ensure_node(
+                module_key,
+                label=str(module_idk),
+                kind="module",
+                subtype="mid",
+                group=task_group,
+            )
             transform_keys.append(module_key)
 
         # Wire the stages together: every source feeds the first transform, the
@@ -1042,6 +1111,35 @@ def build_lineage_model(selected_task_ids: set[str] | None = None) -> dict[str, 
         "palette": palette,
         "task_labels": task_labels,
     }
+
+
+def _ensure_table_nodes(
+    raw_tables: Any,
+    *,
+    role: str,
+    entity: str,
+    task_group: str,
+    ensure_node: Callable[..., int],
+) -> list[str]:
+    table_keys: list[str] = []
+    if not isinstance(raw_tables, list):
+        return table_keys
+    for raw_table in raw_tables:
+        if not isinstance(raw_table, dict) or not raw_table.get("name"):
+            continue
+        schema = str(raw_table.get("schema") or "")
+        name = str(raw_table["name"])
+        qualified_name = f"{schema}.{name}" if schema else name
+        table_key = repr((role, entity, schema, name))
+        ensure_node(
+            f"table:{table_key}",
+            label=qualified_name,
+            kind="table",
+            subtype="table",
+            group=task_group,
+        )
+        table_keys.append(f"table:{table_key}")
+    return table_keys
 
 
 # Horizontal gap between layers (columns) and vertical gap between sibling
@@ -1157,6 +1255,7 @@ def build_lineage_path_rows(
 # *which task* they belong to, so the two encodings never collide.
 _FLOW_NODE_STYLES: dict[str, dict[str, str]] = {
     "entity": {"bg": "#ede9fe", "border": "#7c3aed", "fg": "#4c1d95"},
+    "table": {"bg": "#cffafe", "border": "#0891b2", "fg": "#155e75"},
     "source": {"bg": "#dbeafe", "border": "#2563eb", "fg": "#1e3a8a"},
     "mid": {"bg": "#fef3c7", "border": "#d97706", "fg": "#78350f"},
     "sink": {"bg": "#dcfce7", "border": "#16a34a", "fg": "#14532d"},
@@ -1166,6 +1265,7 @@ _FLOW_NODE_STYLES: dict[str, dict[str, str]] = {
 # the page to render the static node-kind legend that explains box colours.
 LINEAGE_NODE_LEGEND: list[dict[str, str]] = [
     {"label": "Entity", "color": "#7c3aed", "hint": "Data store (source end, left / sink end, right)"},
+    {"label": "Table", "color": "#0891b2", "hint": "Read/write table within an entity"},
     {"label": "Source", "color": "#2563eb", "hint": "Task ingestion step"},
     {"label": "Transform", "color": "#d97706", "hint": "Intermediate module"},
     {"label": "Sink", "color": "#16a34a", "hint": "Final output (right)"},
@@ -1418,10 +1518,9 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
 
     The layout is a left-to-right layered (Sugiyama-style) DAG:
 
-    * ``layer`` (x column) is the longest path from a root, so entities — which
-      never have an incoming edge — always land in the leftmost column, sources
-      sit just to their right, transforms chain across the middle, and sinks fall
-      out at the far right.
+    * ``layer`` (x column) is the longest path from a root. Input entities and
+      tables lead into sources, transforms chain across the middle, and sinks
+      lead through output tables to their destination entities.
     * Within a layer, nodes are ordered by the barycentre of their already-placed
       parents to keep connections roughly horizontal and reduce edge crossings.
     """
@@ -1456,8 +1555,8 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
             edge_tasks_list = [str(t) for t in (link.get("tasks") or [link.get("task", "")]) if t]
             edge_pairs.append((source, target, edge_tasks_list))
 
-    # Longest-path layering without recursion. A huge transform chain must not
-    # risk hitting Python's recursion limit.
+    # Build a topological order without recursion. A huge transform chain must
+    # not risk hitting Python's recursion limit.
     layer = dict.fromkeys(valid_ids, 0)
     indegree = {node_id: len(set(parents.get(node_id, []))) for node_id in valid_ids}
     ready = [node_id for node_id, degree in indegree.items() if degree == 0]
@@ -1597,10 +1696,21 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
             task_slot,
         )
 
+        source_node = node_by_id[source]
+        target_node = node_by_id[target]
+        is_tableless_endpoint_edge = (
+            str(source_node.get("kind") or "") == "entity"
+            and str(target_node.get("subtype") or "") == "source"
+        ) or (
+            str(source_node.get("subtype") or "") == "sink"
+            and str(target_node.get("kind") or "") == "entity"
+        )
+
         # Long jumps otherwise take a straight smooth-step route through
-        # intermediate columns. Route them through two invisible waypoints on an
-        # exterior lane, keeping every segment away from real nodes.
-        if layer[target] - layer[source] > 1:
+        # intermediate columns. Entity-to-module fallback edges deliberately
+        # stay direct when no table exists, rather than introducing invisible
+        # stand-ins for a missing table column.
+        if layer[target] - layer[source] > 1 and not is_tableless_endpoint_edge:
             lane_index = edge_index % _FLOW_ROUTE_LANES
             source_y = position_by_id[source]["y"]
             target_y = position_by_id[target]["y"]
@@ -2005,7 +2115,7 @@ def _query_logs(start_dt: dt, end_dt: dt, sources: list[str] | None, limit: int)
     for row in rows:
         text = getattr(row, "text", "") or ""
         json_value = getattr(row, "json", {}) or {}
-        json_text = trim_text(str(json_value), 200)
+        json_text = str(json_value)
         result.append(
             {
                 "created": format_dt(getattr(row, "created", None)),

@@ -94,7 +94,14 @@ def tone_badge(
             # Neutral values (ids, timestamps, "N/A", zero counts) are not signals —
             # render them as quiet text so they don't compete with the coloured
             # status badges that actually matter.
-            return rx.text(text, color="#475569", size="2", weight="medium")
+            return rx.text(
+                text,
+                color="#475569",
+                size="2",
+                weight="medium",
+                margin="0",
+                line_height="1",
+            )
         style = _TONE_STYLES.get(current_tone, _TONE_STYLES["slate"])
         return rx.badge(
             text,
