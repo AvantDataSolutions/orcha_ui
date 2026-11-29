@@ -66,6 +66,7 @@ def _empty_run_detail_payload() -> RunDetailPayload:
         "task_description": "",
         "task_status": "",
         "task_status_tone": "slate",
+        "task_fields": [],
         "fields": [],
         "config_text": "{}",
         "full_output": "No output",
@@ -370,6 +371,8 @@ class TaskDetailState(rx.State):
 
 
 class RunDetailState(rx.State):
+    workspace_picker_items: list[str] = []
+    selected_workspace: str = "All"
     task_picker_items: list[str] = []
     task_picker_lookup: dict[str, str] = {}
     selected_task_label: str = ""
@@ -388,6 +391,8 @@ class RunDetailState(rx.State):
         return self.exists
 
     def _apply_payload(self, payload: RunDetailQueryResult) -> None:
+        self.workspace_picker_items = payload["workspace_options"]
+        self.selected_workspace = payload["selected_workspace"]
         task_items, task_lookup, _task_reverse, selected_task_label = _build_picker(
             payload["task_options"],  # type: ignore[arg-type]
             payload["selected_task_id"],
@@ -406,14 +411,38 @@ class RunDetailState(rx.State):
         self.run = payload["run"] or _empty_run_detail_payload()
         self.show_full_output = False
 
-    def _load_run(self, run_id: str | None) -> None:
-        self._apply_payload(queries.get_run_detail_payload(run_id))
+    def _load_run(self, run_id: str | None, workspace: str | None = None) -> None:
+        self._apply_payload(queries.get_run_detail_payload(run_id, workspace))
 
     @rx.event
     def load_from_route(self) -> None:
         self.status_message = "Ready."
         self.status_tone = "blue"
-        self._load_run(_route_param(self, "run_id"))
+        self._load_run(_route_param(self, "run_id"), self.selected_workspace)
+
+    @rx.event
+    def select_workspace(self, workspace: str) -> rx.event.EventSpec:
+        self.selected_workspace = workspace if workspace in self.workspace_picker_items else "All"
+        task_options = queries.list_task_options(self.selected_workspace)
+        task_items, task_lookup, _task_reverse, selected_task_label = _build_picker(
+            task_options,
+            str(self.run["task_id"]),
+        )
+        self.task_picker_items = task_items
+        self.task_picker_lookup = task_lookup
+        self.selected_task_label = selected_task_label
+        task_id = task_lookup.get(selected_task_label, "")
+        run_options = queries.list_run_options(task_id)
+        if not run_options:
+            self.run_picker_items = []
+            self.run_picker_lookup = {}
+            self.selected_run_label = ""
+            self.exists = False
+            self.run = _empty_run_detail_payload()
+            return rx.redirect("/run_details")
+        next_run_id = run_options[0]["value"]
+        self._load_run(next_run_id, self.selected_workspace)
+        return rx.redirect(f"/run_details/{next_run_id}")
 
     @rx.event
     def select_task_label(self, label: str) -> rx.event.EventSpec:
@@ -430,7 +459,7 @@ class RunDetailState(rx.State):
             self.run = _empty_run_detail_payload()
             return rx.redirect("/run_details")
         next_run_id = run_options[0]["value"]
-        self._load_run(next_run_id)
+        self._load_run(next_run_id, self.selected_workspace)
         return rx.redirect(f"/run_details/{next_run_id}")
 
     @rx.event
@@ -440,14 +469,14 @@ class RunDetailState(rx.State):
         self.status_message = "Ready."
         self.status_tone = "blue"
         if run_id:
-            self._load_run(run_id)
+            self._load_run(run_id, self.selected_workspace)
             return rx.redirect(f"/run_details/{run_id}")
         return rx.redirect("/run_details")
 
     @rx.event
     def refresh(self):
         run_id = str(self.run["run_id"])
-        self._load_run(run_id)
+        self._load_run(run_id, self.selected_workspace)
         return rx.toast.info("Run refreshed")
 
     @rx.event

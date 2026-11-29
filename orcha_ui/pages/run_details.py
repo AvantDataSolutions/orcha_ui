@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import reflex as rx
 
-from orcha_ui.components.common import detail_field, empty_state, overlay_panel, pre_block, section_card, tone_badge
+from orcha_ui.components.common import detail_field, empty_state, overlay_panel, pre_block, section_card
 from orcha_ui.components.layout import app_shell
 from orcha_ui.state import RunDetailState
 
@@ -17,7 +17,22 @@ def _run_field(field: dict) -> rx.Component:
 
 def run_details_page() -> rx.Component:
     picker = section_card(
-        rx.flex(
+        rx.box(
+            rx.box(
+                rx.text("Workspace", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
+                rx.select(
+                    RunDetailState.workspace_picker_items,
+                    value=RunDetailState.selected_workspace,
+                    on_change=RunDetailState.select_workspace,
+                    placeholder="Select a workspace",
+                    width="100%",
+                    min_width="0",
+                    max_width="100%",
+                    overflow="hidden",
+                ),
+                min_width="0",
+                width="100%",
+            ),
             rx.box(
                 rx.text("Task", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
                 rx.select(
@@ -26,25 +41,55 @@ def run_details_page() -> rx.Component:
                     on_change=RunDetailState.select_task_label,
                     placeholder="Select a task",
                     width="100%",
+                    min_width="0",
+                    max_width="100%",
+                    overflow="hidden",
                 ),
-                flex="1",
-                min_width="20rem",
+                min_width="0",
+                width="100%",
             ),
             rx.box(
                 rx.text("Run", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
-                rx.select(
-                    RunDetailState.run_picker_items,
-                    value=RunDetailState.selected_run_label,
-                    on_change=RunDetailState.select_run_label,
-                    placeholder="Select a run",
+                rx.box(
+                    rx.box(
+                        rx.select(
+                            RunDetailState.run_picker_items,
+                            value=RunDetailState.selected_run_label,
+                            on_change=RunDetailState.select_run_label,
+                            placeholder="Select a run",
+                            width="100%",
+                            flex_shrink="1",
+                        ),
+                        min_width="0",
+                        width="100%",
+                        overflow="hidden",
+                    ),
+                    rx.button(
+                        "Refresh",
+                        on_click=RunDetailState.refresh,
+                        color_scheme="cyan",
+                        size="2",
+                        flex_shrink="0",
+                        white_space="nowrap",
+                    ),
+                    display="grid",
+                    grid_template_columns="minmax(0, 1fr) auto",
+                    align_items="center",
+                    gap="0.5rem",
                     width="100%",
+                    min_width="0",
                 ),
-                flex="1",
-                min_width="24rem",
+                min_width="0",
+                width="100%",
             ),
-            wrap="wrap",
+            display="grid",
+            grid_template_columns=rx.breakpoints(
+                initial="minmax(0, 1fr)",
+                lg="minmax(8rem, 0.6fr) minmax(0, 1fr) minmax(0, 1.6fr)",
+            ),
             gap="1rem",
             width="100%",
+            min_width="0",
         ),
         title="Run Picker",
         subtitle="Navigate between tasks and runs without leaving the detail context.",
@@ -53,64 +98,51 @@ def run_details_page() -> rx.Component:
     details = rx.cond(
         RunDetailState.has_run,
         rx.vstack(
-            rx.box(
-                rx.box(
-                    section_card(
-                        rx.flex(
-                            rx.foreach(RunDetailState.run["fields"], _run_field),
-                            wrap="wrap",
-                            gap="1rem",
-                            width="100%",
-                        ),
-                        title=RunDetailState.run["task_name"],
-                        actions=rx.hstack(
-                            tone_badge(RunDetailState.run["task_status"], RunDetailState.run["task_status_tone"]),
-                            rx.link(
-                                rx.button("Open Task", color_scheme="cyan", size="2"),
-                                href=RunDetailState.run["task_href"],
-                                text_decoration="none",
-                            ),
-                            rx.cond(
-                                RunDetailState.run["triggered_run_href"] != "",
-                                rx.link(
-                                    rx.button("Open Triggered Run", variant="soft", color_scheme="gray", size="2"),
-                                    href=RunDetailState.run["triggered_run_href"],
-                                    text_decoration="none",
-                                ),
-                                rx.fragment(),
-                            ),
-                            spacing="2",
-                            align="center",
-                        ),
-                    ),
-                    min_width="0",
+            section_card(
+                rx.flex(
+                    rx.foreach(RunDetailState.run["task_fields"], _run_field),
+                    wrap="wrap",
+                    gap="1rem",
                     width="100%",
                 ),
-                rx.box(
-                    section_card(
-                        pre_block(RunDetailState.run["config_text"], min_height="12rem"),
-                        title="Config",
-                        subtitle="Resolved config captured on the run record.",
+                title="Parent Task",
+                actions=rx.link(
+                    rx.button("Open Task", color_scheme="cyan", size="2"),
+                    href=RunDetailState.run["task_href"],
+                    text_decoration="none",
+                ),
+            ),
+            rx.box(
+                section_card(
+                    rx.flex(
+                        rx.foreach(RunDetailState.run["fields"], _run_field),
+                        wrap="wrap",
+                        gap="1rem",
+                        width="100%",
                     ),
-                    min_width="0",
-                    width="100%",
+                    title="Run Details",
+                    actions=rx.cond(
+                        RunDetailState.run["triggered_run_href"] != "",
+                        rx.link(
+                            rx.button("Open Triggered Run", variant="soft", color_scheme="gray", size="2"),
+                            href=RunDetailState.run["triggered_run_href"],
+                            text_decoration="none",
+                        ),
+                        rx.fragment(),
+                    ),
+                ),
+                section_card(
+                    pre_block(RunDetailState.run["config_text"], min_height="12rem"),
+                    title="Config",
+                    subtitle="Resolved config captured on the run record.",
                 ),
                 display="grid",
                 grid_template_columns=rx.breakpoints(initial="minmax(0, 1fr)", xl="minmax(0, 2fr) minmax(0, 1fr)"),
                 gap="1rem",
                 width="100%",
-                align_items="start",
+                align_items="stretch",
             ),
             section_card(
-                rx.hstack(
-                    rx.button(
-                        rx.cond(RunDetailState.show_full_output, "View Summarised", "View Full Output"),
-                        on_click=RunDetailState.toggle_output_mode,
-                        color_scheme="cyan",
-                        variant="soft",
-                    ),
-                    spacing="3",
-                ),
                 rx.cond(
                     RunDetailState.show_full_output,
                     pre_block(RunDetailState.run["full_output"], min_height="18rem"),
@@ -118,6 +150,12 @@ def run_details_page() -> rx.Component:
                 ),
                 title="Output",
                 subtitle="Switch between the summarised output and the full run payload.",
+                actions=rx.button(
+                    rx.cond(RunDetailState.show_full_output, "View Summarised", "View Full Output"),
+                    on_click=RunDetailState.toggle_output_mode,
+                    color_scheme="cyan",
+                    variant="soft",
+                ),
             ),
             spacing="3",
             width="100%",
@@ -143,7 +181,6 @@ def run_details_page() -> rx.Component:
         align_items="stretch",
     )
     actions = rx.hstack(
-        rx.button("Refresh", on_click=RunDetailState.refresh, color_scheme="cyan", size="2"),
         rx.cond(
             RunDetailState.run["can_cancel"],
             rx.button(

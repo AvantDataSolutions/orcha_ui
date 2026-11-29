@@ -68,8 +68,10 @@ _THREAD_STATE_TONES = {
 _THREAD_UNHEALTHY_STATES = {"errored", "stalled", "crashed"}
 
 
-def list_task_options() -> list[LabelValueItem]:
+def list_task_options(workspace: str | None = None) -> list[LabelValueItem]:
     all_tasks = tasks.TaskItem.get_all()
+    if workspace and workspace != "All":
+        all_tasks = [task for task in all_tasks if _task_workspace(task) == workspace]
     all_tasks.sort(key=lambda task: (_task_workspace(task), task.name, str(task.task_idk)))
     return [
         {
@@ -114,6 +116,10 @@ def list_workspaces() -> list[str]:
     for task in tasks.TaskItem.get_all():
         workspaces.add(_task_workspace(task))
     return sorted(workspaces, key=lambda value: (value != "All Workspaces", value.lower()))
+
+
+def list_run_workspaces() -> list[str]:
+    return ["All", *[workspace for workspace in list_workspaces() if workspace != "All Workspaces"]]
 
 
 def get_overview_payload(
@@ -432,12 +438,15 @@ def delete_task(task_id: str | None) -> tuple[bool, str]:
     return True, "Task deleted"
 
 
-def get_run_detail_payload(run_id: str | None) -> RunDetailQueryResult:
-    task_options = list_task_options()
+def get_run_detail_payload(run_id: str | None, workspace: str | None = None) -> RunDetailQueryResult:
+    workspace_options = list_run_workspaces()
+    requested_workspace = workspace if workspace in workspace_options else ""
     if not run_id:
         return {
             "exists": False,
-            "task_options": task_options,
+            "workspace_options": workspace_options,
+            "selected_workspace": requested_workspace or "All",
+            "task_options": list_task_options(requested_workspace),
             "selected_task_id": "",
             "run_options": [],
             "selected_run_id": "",
@@ -448,7 +457,9 @@ def get_run_detail_payload(run_id: str | None) -> RunDetailQueryResult:
     if run is None:
         return {
             "exists": False,
-            "task_options": task_options,
+            "workspace_options": workspace_options,
+            "selected_workspace": requested_workspace or "All",
+            "task_options": list_task_options(requested_workspace),
             "selected_task_id": "",
             "run_options": [],
             "selected_run_id": str(run_id),
@@ -485,10 +496,22 @@ def get_run_detail_payload(run_id: str | None) -> RunDetailQueryResult:
         {"label": "Type", "value": run.run_type, "tone": "slate", "code": False},
         {"label": "Schedule", "value": schedule_text, "tone": "slate", "code": False},
     ]
+    task_fields: list[DetailField] = [
+        {"label": "Task ID", "value": str(run._task.task_idk), "tone": "slate", "code": False},
+        {"label": "Name", "value": run._task.name, "tone": "slate", "code": False},
+        {"label": "Tags", "value": ", ".join(run._task.task_tags) if run._task.task_tags else "None", "tone": "slate", "code": False},
+        {"label": "Status", "value": run._task.status, "tone": _tone_for_task_status(run._task.status), "code": False},
+        {"label": "Last Active", "value": f"{format_dt(run._task.last_active)} ({seconds_only(dt.now() - run._task.last_active)})", "tone": "slate", "code": False},
+    ]
+    selected_workspace = requested_workspace or "All"
+    if selected_workspace != "All" and selected_workspace != _task_workspace(run._task):
+        selected_workspace = _task_workspace(run._task)
 
     return {
         "exists": True,
-        "task_options": task_options,
+        "workspace_options": workspace_options,
+        "selected_workspace": selected_workspace,
+        "task_options": list_task_options(selected_workspace),
         "selected_task_id": str(run.task_idf),
         "run_options": list_run_options(str(run.task_idf)),
         "selected_run_id": str(run.run_idk),
@@ -500,6 +523,7 @@ def get_run_detail_payload(run_id: str | None) -> RunDetailQueryResult:
             "task_description": run._task.description or "N/A",
             "task_status": run._task.status,
             "task_status_tone": _tone_for_task_status(run._task.status),
+            "task_fields": task_fields,
             "fields": fields,
             "config_text": safe_json(run.config, indent=4),
             "full_output": full_output,

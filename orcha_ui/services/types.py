@@ -143,6 +143,7 @@ class RunDetailPayload(TypedDict):
     task_description: str
     task_status: str
     task_status_tone: str
+    task_fields: list[DetailField]
     fields: list[DetailField]
     config_text: str
     full_output: str
@@ -252,6 +253,8 @@ class TaskDetailQueryResult(TypedDict):
 
 class RunDetailQueryResult(TypedDict):
     exists: bool
+    workspace_options: list[str]
+    selected_workspace: str
     task_options: list[LabelValueItem]
     selected_task_id: str
     run_options: list[LabelValueItem]
