@@ -105,15 +105,38 @@ def _sidebar(active_route: str) -> rx.Component:
 def _nav_item(item: dict[str, str], active_route: str) -> rx.Component:
     is_active = active_route == item["route"]
     return rx.link(
-        rx.hstack(
-            rx.image(src=item["image"], width="1.4rem", height="1.4rem", border_radius="8px"),
-            rx.text(item["name"], color="#0f172a", weight="medium", size="2"),
-            spacing="2",
+        rx.box(
+            rx.box(
+                rx.icon(
+                    item["icon"],
+                    size=19,
+                    color="#0284c7" if is_active else "#64748b",
+                    stroke_width=1.9,
+                ),
+                display="flex",
+                align_items="center",
+                justify_content="center",
+                width="1.5rem",
+                height="1.5rem",
+                flex_shrink="0",
+            ),
+            rx.text(
+                item["name"],
+                color="#0f172a",
+                weight="medium" if not is_active else "bold",
+                size="2",
+                line_height="1",
+                margin="0",
+            ),
+            display="flex",
+            align_items="center",
+            gap="0.65rem",
             width="100%",
-            align="center",
+            min_height="1.5rem",
         ),
         href=item["route"],
         text_decoration="none",
+        display="block",
         custom_attrs={"title": item["description"]},
         background_color="#e0f2fe" if is_active else "transparent",
         border="1px solid rgba(14,165,233,0.24)" if is_active else "1px solid transparent",
