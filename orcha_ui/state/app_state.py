@@ -763,6 +763,12 @@ class LineageState(rx.State):
     flow_edges: list[dict] = []
     base_flow_nodes: list[dict] = []
     base_flow_edges: list[dict] = []
+    node_count: int = 0
+    edge_count: int = 0
+    link_row_count: int = 0
+    graph_summary: str = ""
+    path_limit_message: str = ""
+    render_limit_message: str = ""
     focused_task: str = ""
     pinned_task: str = ""
 
@@ -791,6 +797,18 @@ class LineageState(rx.State):
         self.available_workspaces = payload["available_workspaces"]
         self.legend = payload["legend"]
         self.link_rows = payload["link_rows"]
+        self.node_count = payload["node_count"]
+        self.edge_count = payload["edge_count"]
+        self.link_row_count = payload["link_row_count"]
+        self.graph_summary = f"{self.node_count:,} nodes • {self.edge_count:,} connections"
+        visible_path_count = len(self.link_rows)
+        self.path_limit_message = (
+            f"Showing the first {visible_path_count:,} of {self.link_row_count:,} paths. "
+            "Narrow the task selection to review the remaining connections."
+            if self.link_row_count > visible_path_count
+            else ""
+        )
+        self.render_limit_message = payload["render_limit_message"]
         self.base_flow_nodes = payload["flow_nodes"]
         self.base_flow_edges = payload["flow_edges"]
         # Drop any focus/pin that no longer maps to a visible task, then restyle.

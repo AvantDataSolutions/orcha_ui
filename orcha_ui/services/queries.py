@@ -818,7 +818,7 @@ def get_lineage_payload(selected_task_ids: list[str] | None = None) -> LineageQu
     }
     color_lookup = {item["task_id"]: item["color"] for item in legend}
     task_label_lookup = {item["task_id"]: item["label"] for item in legend}
-    link_rows: list[LineageLinkRow] = sorted(
+    all_link_rows: list[LineageLinkRow] = sorted(
         [
             {
                 "task_id": str(link["task"]),
@@ -831,14 +831,31 @@ def get_lineage_payload(selected_task_ids: list[str] | None = None) -> LineageQu
         ],
         key=lambda row: (row["task_label"], row["source_label"], row["target_label"]),
     )
-    flow_nodes, flow_edges = build_lineage_flow(model)
+    node_count = max(0, len(model.get("nodes", [])) - 1)
+    edge_count = len(model.get("task_links", []))
+    link_row_count = len(all_link_rows)
+    render_limit_message = ""
+    if node_count > _LINEAGE_RENDER_MAX_NODES or edge_count > _LINEAGE_RENDER_MAX_EDGES:
+        render_limit_message = (
+            f"This selection contains {node_count:,} nodes and {edge_count:,} connections. "
+            f"The interactive diagram is paused above {_LINEAGE_RENDER_MAX_NODES:,} nodes or "
+            f"{_LINEAGE_RENDER_MAX_EDGES:,} connections to protect browser stability. "
+            "Select a workspace or fewer tasks to continue."
+        )
+        flow_nodes, flow_edges = [], []
+    else:
+        flow_nodes, flow_edges = build_lineage_flow(model)
     return {
         "task_options": task_options,
         "selected_task_ids": selected_values,
         "task_workspaces": task_workspaces,
         "available_workspaces": available_workspaces,
         "legend": legend,
-        "link_rows": link_rows,
+        "link_rows": all_link_rows[:_LINEAGE_PATH_ROWS_MAX],
+        "node_count": node_count,
+        "edge_count": edge_count,
+        "link_row_count": link_row_count,
+        "render_limit_message": render_limit_message,
         "flow_nodes": flow_nodes,
         "flow_edges": flow_edges,
     }
@@ -1038,6 +1055,15 @@ def build_lineage_model(selected_task_ids: set[str] | None = None) -> dict[str, 
 _FLOW_COL_GAP = 300
 _FLOW_ROW_GAP = 100
 _FLOW_NODE_WIDTH = 180
+_FLOW_NODE_HEIGHT = 48
+_FLOW_TASK_X_STEP = 12
+_FLOW_TASK_STAGGER_SLOTS = 12
+_FLOW_ROUTING_MARGIN = 24
+_FLOW_ROUTE_LANE_GAP = 28
+_FLOW_ROUTE_LANES = 12
+_LINEAGE_RENDER_MAX_NODES = 600
+_LINEAGE_RENDER_MAX_EDGES = 1_200
+_LINEAGE_PATH_ROWS_MAX = 500
 
 # Box colours keyed by node subtype (falling back to kind). Nodes are coloured
 # by *what they are* (entity / source / transform / sink); edges are coloured by
@@ -1135,15 +1161,18 @@ def _flow_node(node: dict[str, Any], *, x: float, y: float) -> dict[str, Any]:
 
 
 def _flow_edge(
-    source: int,
-    target: int,
+    source: int | str,
+    target: int | str,
     color: str,
     tasks: list[str],
     task_colors: dict[str, str],
     offset: int,
+    *,
+    edge_id: str | None = None,
+    marker_end: bool = True,
 ) -> dict[str, Any]:
-    return {
-        "id": f"e{source}-{target}",
+    edge = {
+        "id": edge_id or f"e{source}-{target}",
         "source": str(source),
         "target": str(target),
         "type": "smoothstep",
@@ -1153,10 +1182,43 @@ def _flow_edge(
         # ``tasks`` is every task that traverses this edge; ``color`` is the cached
         # base (representative) colour and ``taskColors`` maps each task to its own
         # colour so a highlighted shared edge recolours to the *focused* task.
-        "data": {"tasks": tasks, "color": color, "taskColors": task_colors},
+        "data": {
+            "tasks": tasks,
+            "color": color,
+            "taskColors": task_colors,
+            "showMarkerEnd": marker_end,
+        },
         "zIndex": 1,
         "style": _edge_style(color, "normal"),
-        "markerEnd": {"type": "arrowclosed", "color": color, "width": 16, "height": 16},
+    }
+    if marker_end:
+        edge["markerEnd"] = {"type": "arrowclosed", "color": color, "width": 16, "height": 16}
+    return edge
+
+
+def _flow_routing_node(node_id: str, x: float, y: float, tasks: list[str]) -> dict[str, Any]:
+    return {
+        "id": node_id,
+        "type": "default",
+        "position": {"x": x, "y": y},
+        "data": {"label": "", "tasks": tasks, "routing": True},
+        "sourcePosition": "right",
+        "targetPosition": "left",
+        "draggable": False,
+        "selectable": False,
+        "focusable": False,
+        "zIndex": 0,
+        "style": {
+            "width": 1,
+            "height": 1,
+            "minWidth": 1,
+            "minHeight": 1,
+            "padding": 0,
+            "border": "none",
+            "background": "transparent",
+            "opacity": 0,
+            "pointerEvents": "none",
+        },
     }
 
 
@@ -1176,6 +1238,9 @@ def apply_lineage_focus(
     styled_nodes: list[dict[str, Any]] = []
     for node in nodes:
         data = node.get("data", {})
+        if data.get("routing"):
+            styled_nodes.append(dict(node))
+            continue
         if not focused_task:
             state = "normal"
         elif focused_task in (data.get("tasks") or []):
@@ -1205,8 +1270,11 @@ def apply_lineage_focus(
         updated["style"] = _edge_style(color, state)
         updated["animated"] = state == "match"
         updated["zIndex"] = 20 if state == "match" else (0 if state == "dim" else 1)
-        marker_color = color if state != "dim" else "#e2e8f0"
-        updated["markerEnd"] = {"type": "arrowclosed", "color": marker_color, "width": 16, "height": 16}
+        if data.get("showMarkerEnd", True):
+            marker_color = color if state != "dim" else "#e2e8f0"
+            updated["markerEnd"] = {"type": "arrowclosed", "color": marker_color, "width": 16, "height": 16}
+        else:
+            updated.pop("markerEnd", None)
         styled_edges.append(updated)
 
     return styled_nodes, styled_edges
@@ -1255,23 +1323,27 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
             edge_tasks_list = [str(t) for t in (link.get("tasks") or [link.get("task", "")]) if t]
             edge_pairs.append((source, target, edge_tasks_list))
 
-    # Longest-path layering with a cycle guard (lineage graphs are DAGs, but a bad
-    # run could in theory produce a loop — never recurse into the active stack).
-    layer: dict[int, int] = {}
-
-    def compute_layer(node_id: int, stack: frozenset[int]) -> int:
-        if node_id in layer:
-            return layer[node_id]
-        depth = 0
-        for parent in parents.get(node_id, []):
-            if parent in stack:
-                continue
-            depth = max(depth, compute_layer(parent, stack | {node_id}) + 1)
-        layer[node_id] = depth
-        return depth
-
-    for node_id in valid_ids:
-        compute_layer(node_id, frozenset())
+    # Longest-path layering without recursion. A huge transform chain must not
+    # risk hitting Python's recursion limit.
+    layer = dict.fromkeys(valid_ids, 0)
+    indegree = {node_id: len(set(parents.get(node_id, []))) for node_id in valid_ids}
+    ready = sorted(node_id for node_id, degree in indegree.items() if degree == 0)
+    processed: set[int] = set()
+    while ready:
+        node_id = ready.pop(0)
+        processed.add(node_id)
+        for child in sorted(set(children.get(node_id, []))):
+            layer[child] = max(layer[child], layer[node_id] + 1)
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                ready.append(child)
+                ready.sort()
+    # Malformed lineage data can contain a cycle. Keep it renderable rather than
+    # recursing forever; the invalid nodes occupy a deterministic fallback layer.
+    if len(processed) != len(valid_ids):
+        fallback_layer = max(layer.values(), default=0) + 1
+        for node_id in sorted(valid_ids - processed):
+            layer[node_id] = fallback_layer
 
     by_layer: dict[int, list[int]] = defaultdict(list)
     for node_id in valid_ids:
@@ -1305,36 +1377,95 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
         for index, node_id in enumerate(layer_nodes):
             order_index[node_id] = index
 
+    def task_x_offset(nid: int) -> float:
+        slot = min(task_rank(nid), _FLOW_TASK_STAGGER_SLOTS - 1)
+        return max(0.0, slot) * _FLOW_TASK_X_STEP
+
+    # Match the lateral offset used by outgoing smooth-step edges. Target nodes
+    # need to move by the same task rank so an edge's extra riser distance does
+    # not stop short of the box it is pointing at. Widen the columns by the
+    # maximum stagger to preserve a clear gap between adjacent layers.
+    active_task_slots = min(len(task_pos), _FLOW_TASK_STAGGER_SLOTS)
+    max_task_stagger = max(0, active_task_slots - 1) * _FLOW_TASK_X_STEP
+    column_gap = _FLOW_COL_GAP + max_task_stagger
     max_count = max((len(nodes) for nodes in by_layer.values()), default=1)
     flow_nodes: list[dict[str, Any]] = []
+    position_by_id: dict[int, dict[str, float]] = {}
     for current_layer in sorted(by_layer):
         layer_nodes = sorted(by_layer[current_layer], key=lambda nid: order_index[nid])
         # Vertically centre shorter columns so the diagram stays balanced.
         offset = (max_count - len(layer_nodes)) / 2.0
         for index, node_id in enumerate(layer_nodes):
+            x = current_layer * column_gap + task_x_offset(node_id)
+            y = (index + offset) * _FLOW_ROW_GAP
             flow_nodes.append(
                 _flow_node(
                     node_by_id[node_id],
-                    x=current_layer * _FLOW_COL_GAP,
-                    y=(index + offset) * _FLOW_ROW_GAP,
+                    x=x,
+                    y=y,
                 )
             )
+            position_by_id[node_id] = {"x": x, "y": y}
+
+    min_y = min((position["y"] for position in position_by_id.values()), default=0)
+    max_y = max(
+        (position["y"] + _FLOW_NODE_HEIGHT for position in position_by_id.values()),
+        default=_FLOW_NODE_HEIGHT,
+    )
 
     flow_edges = []
-    for source, target, edge_task_list in edge_pairs:
+    for edge_index, (source, target, edge_task_list) in enumerate(edge_pairs):
         # Representative task drives colour + lateral offset; the full list drives
         # highlight matching.
         representative = edge_task_list[0] if edge_task_list else ""
-        flow_edges.append(
-            _flow_edge(
-                source,
-                target,
-                task_color.get(representative, "#94a3b8"),
-                edge_task_list,
-                {task_id: task_color.get(task_id, "#94a3b8") for task_id in edge_task_list},
-                offset=20 + 12 * task_pos.get(representative, 0),
+        color = task_color.get(representative, "#94a3b8")
+        colors = {task_id: task_color.get(task_id, "#94a3b8") for task_id in edge_task_list}
+        task_slot = min(task_pos.get(representative, 0), _FLOW_TASK_STAGGER_SLOTS - 1)
+        offset = 20 + _FLOW_TASK_X_STEP * task_slot
+
+        # Long jumps otherwise take a straight smooth-step route through
+        # intermediate columns. Route them through two invisible waypoints on an
+        # exterior lane, keeping every segment away from real nodes.
+        if layer[target] - layer[source] > 1:
+            lane_index = edge_index % _FLOW_ROUTE_LANES
+            source_y = position_by_id[source]["y"]
+            target_y = position_by_id[target]["y"]
+            graph_midpoint = (min_y + max_y) / 2
+            if (source_y + target_y) / 2 <= graph_midpoint:
+                route_y = min_y - _FLOW_ROUTING_MARGIN - lane_index * _FLOW_ROUTE_LANE_GAP
+            else:
+                route_y = max_y + _FLOW_ROUTING_MARGIN + lane_index * _FLOW_ROUTE_LANE_GAP
+            source_route_id = f"route-{source}-{target}-{edge_index}-start"
+            target_route_id = f"route-{source}-{target}-{edge_index}-end"
+            source_route_x = position_by_id[source]["x"] + _FLOW_NODE_WIDTH + column_gap / 5
+            target_route_x = position_by_id[target]["x"] - column_gap / 5
+            flow_nodes.extend(
+                [
+                    _flow_routing_node(source_route_id, source_route_x, route_y, edge_task_list),
+                    _flow_routing_node(target_route_id, target_route_x, route_y, edge_task_list),
+                ]
             )
-        )
+            segments = [
+                (str(source), source_route_id, False),
+                (source_route_id, target_route_id, False),
+                (target_route_id, str(target), True),
+            ]
+            for segment_index, (segment_source, segment_target, marker_end) in enumerate(segments):
+                flow_edges.append(
+                    _flow_edge(
+                        segment_source,
+                        segment_target,
+                        color,
+                        edge_task_list,
+                        colors,
+                        0,
+                        edge_id=f"e{source}-{target}-route-{segment_index}",
+                        marker_end=marker_end,
+                    )
+                )
+            continue
+
+        flow_edges.append(_flow_edge(source, target, color, edge_task_list, colors, offset))
     return flow_nodes, flow_edges
 
 

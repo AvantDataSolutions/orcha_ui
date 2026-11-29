@@ -1,0 +1,91 @@
+from orcha_ui.services.queries import apply_lineage_focus, build_lineage_flow
+
+
+def _node(node_id: int, label: str, subtype: str) -> dict:
+    return {
+        "id": node_id,
+        "label": label,
+        "kind": "module" if subtype != "entity" else "entity",
+        "subtype": subtype,
+        "groups": ["7"],
+    }
+
+
+def test_long_lineage_jump_routes_outside_real_nodes() -> None:
+    model = {
+        "nodes": [
+            {"id": 0, "label": "root"},
+            _node(1, "warehouse", "entity"),
+            _node(2, "read", "source"),
+            _node(3, "transform-a", "mid"),
+            _node(4, "transform-b", "mid"),
+            _node(5, "write", "sink"),
+        ],
+        "task_links": [
+            {"source": 1, "target": 2, "task": "7", "tasks": ["7"]},
+            {"source": 2, "target": 3, "task": "7", "tasks": ["7"]},
+            {"source": 3, "target": 4, "task": "7", "tasks": ["7"]},
+            {"source": 4, "target": 5, "task": "7", "tasks": ["7"]},
+            {"source": 2, "target": 5, "task": "7", "tasks": ["7"]},
+        ],
+        "task_order": ["7"],
+        "palette": ["#ec4899"],
+    }
+
+    nodes, edges = build_lineage_flow(model)
+
+    route_nodes = [node for node in nodes if node["data"].get("routing")]
+    route_edges = [edge for edge in edges if "-route-" in edge["id"]]
+    assert len(route_nodes) == 2
+    assert len(route_edges) == 3
+    assert all(node["position"]["y"] < 0 for node in route_nodes)
+    assert sum("markerEnd" in edge for edge in route_edges) == 1
+
+    focused_nodes, focused_edges = apply_lineage_focus(nodes, edges, "7")
+    assert all(node["style"]["opacity"] == 0 for node in focused_nodes if node["data"].get("routing"))
+    assert sum("markerEnd" in edge for edge in focused_edges if "-route-" in edge["id"]) == 1
+
+
+def test_task_edges_stagger_target_nodes_by_the_same_offset() -> None:
+    model = {
+        "nodes": [
+            {"id": 0, "label": "root"},
+            {**_node(1, "shared-source", "source"), "groups": ["7", "8"]},
+            {**_node(2, "first-target", "sink"), "groups": ["7"]},
+            {**_node(3, "second-target", "sink"), "groups": ["8"]},
+        ],
+        "task_links": [
+            {"source": 1, "target": 2, "task": "7", "tasks": ["7"]},
+            {"source": 1, "target": 3, "task": "8", "tasks": ["8"]},
+        ],
+        "task_order": ["7", "8"],
+        "palette": ["#ec4899", "#0ea5e9"],
+    }
+
+    nodes, edges = build_lineage_flow(model)
+
+    positions = {node["id"]: node["position"] for node in nodes}
+    assert positions["3"]["x"] - positions["2"]["x"] == 12
+    offsets = {edge["id"]: edge["pathOptions"]["offset"] for edge in edges}
+    assert offsets["e1-2"] == 20
+    assert offsets["e1-3"] == 32
+
+
+def test_deep_lineage_chain_does_not_recurse() -> None:
+    node_count = 2_500
+    model = {
+        "nodes": [{"id": 0, "label": "root"}]
+        + [_node(node_id, str(node_id), "mid") for node_id in range(1, node_count + 1)],
+        "task_links": [
+            {"source": node_id, "target": node_id + 1, "task": "7", "tasks": ["7"]}
+            for node_id in range(1, node_count)
+        ],
+        "task_order": ["7"],
+        "palette": ["#64748b"],
+    }
+
+    nodes, edges = build_lineage_flow(model)
+
+    assert len(nodes) == node_count
+    assert len(edges) == node_count - 1
+    assert nodes[-1]["position"]["x"] > nodes[0]["position"]["x"]

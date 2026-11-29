@@ -307,5 +307,9 @@ class LineageQueryResult(TypedDict):
     available_workspaces: list[str]
     legend: list[LineageLegendItem]
     link_rows: list[LineageLinkRow]
+    node_count: int
+    edge_count: int
+    link_row_count: int
+    render_limit_message: str
     flow_nodes: list[dict[str, Any]]
     flow_edges: list[dict[str, Any]]

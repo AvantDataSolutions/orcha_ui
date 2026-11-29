@@ -31,6 +31,7 @@ class ReactFlow(ReactFlowLib):
     zoom_on_scroll: rx.Var[bool]
     min_zoom: rx.Var[float]
     max_zoom: rx.Var[float]
+    only_render_visible_elements: rx.Var[bool]
     pro_options: rx.Var[dict]
     default_edge_options: rx.Var[dict]
 

@@ -63,14 +63,19 @@ def _diagram() -> rx.Component:
         react_flow(
             background(color="#e2e8f0", gap=18),
             controls(show_interactive=False),
-            mini_map(pannable=True, zoomable=True),
+            rx.cond(
+                LineageState.node_count > 200,
+                rx.fragment(),
+                mini_map(pannable=True, zoomable=True),
+            ),
             nodes=LineageState.flow_nodes,
             edges=LineageState.flow_edges,
             fit_view=True,
-            nodes_draggable=True,
+            nodes_draggable=LineageState.node_count <= 200,
             nodes_connectable=False,
             elements_selectable=True,
-            min_zoom=0.1,
+            only_render_visible_elements=True,
+            min_zoom=0.04,
             max_zoom=2.0,
             pro_options={"hideAttribution": True},
             on_pane_click=LineageState.clear_focus,
@@ -182,12 +187,36 @@ def lineage_page() -> rx.Component:
                 color="#94a3b8",
                 size="1",
             ),
+            rx.text(
+                LineageState.graph_summary,
+                color="#64748b",
+                size="1",
+            ),
+            rx.cond(
+                LineageState.render_limit_message != "",
+                rx.box(
+                    rx.text(LineageState.render_limit_message, color="#92400e", size="2"),
+                    width="100%",
+                    padding="0.75rem 1rem",
+                    border="1px solid #fbbf24",
+                    border_radius="12px",
+                    background_color="#fffbeb",
+                ),
+                rx.fragment(),
+            ),
             rx.cond(
                 LineageState.has_flow,
                 _diagram(),
-                empty_state(
-                    "No Lineage Diagram",
-                    "No successful-run lineage edges are available for the selected task set.",
+                rx.cond(
+                    LineageState.render_limit_message != "",
+                    empty_state(
+                        "Diagram Paused for Browser Safety",
+                        "Narrow the selection using a workspace or task filter, then the diagram will load automatically.",
+                    ),
+                    empty_state(
+                        "No Lineage Diagram",
+                        "No successful-run lineage edges are available for the selected task set.",
+                    ),
                 ),
             ),
             title="Lineage Diagram",
@@ -208,6 +237,15 @@ def lineage_page() -> rx.Component:
                     width="100%",
                 ),
                 empty_state("No Lineage Links", "No successful-run lineage edges are available for the selected task set."),
+            ),
+            rx.cond(
+                LineageState.path_limit_message != "",
+                rx.text(
+                    LineageState.path_limit_message,
+                    color="#92400e",
+                    size="2",
+                ),
+                rx.fragment(),
             ),
             title="Lineage Paths",
             subtitle="The same connections as a readable list. Shared sources and sinks are merged while task-specific intermediate modules remain distinct.",
