@@ -37,3 +37,24 @@
 .c-tooltip:hover .c-tooltiptext {
     visibility: visible;
 }
+
+.log-entry > summary {
+    list-style: none;
+}
+
+.log-entry > summary::-webkit-details-marker {
+    display: none;
+}
+
+.log-entry > summary:focus-visible {
+    outline: 2px solid #0284c7;
+    outline-offset: -2px;
+}
+
+.log-entry-chevron {
+    transition: transform 0.16s ease;
+}
+
+.log-entry[open] .log-entry-chevron {
+    transform: rotate(90deg);
+}
