@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import colorsys
+import heapq
 import json
 from collections import defaultdict
 from datetime import datetime as dt
@@ -1222,6 +1223,43 @@ def _flow_routing_node(node_id: str, x: float, y: float, tasks: list[str]) -> di
     }
 
 
+def _separate_node_positions(
+    node_ids: list[int],
+    desired_y: dict[int, float],
+    current_order: dict[int, int],
+    minimum_gap: float,
+) -> dict[int, float]:
+    """Keep nodes in desired order while resolving vertical collisions."""
+    ordered = sorted(node_ids, key=lambda nid: (desired_y[nid], current_order[nid], nid))
+    blocks: list[tuple[int, int, float, int]] = []
+
+    # Pool-adjacent-violators regression on y - index * gap gives the
+    # least-squares closest non-overlapping positions. Equal desired positions
+    # split symmetrically around that desired Y.
+    for index, node_id in enumerate(ordered):
+        blocks.append((index, index, desired_y[node_id] - index * minimum_gap, 1))
+        while len(blocks) >= 2:
+            left_start, left_end, left_sum, left_count = blocks[-2]
+            right_start, right_end, right_sum, right_count = blocks[-1]
+            if left_sum / left_count <= right_sum / right_count:
+                break
+            blocks[-2:] = [
+                (
+                    left_start,
+                    right_end,
+                    left_sum + right_sum,
+                    left_count + right_count,
+                )
+            ]
+
+    positions: dict[int, float] = {}
+    for start, end, value_sum, count in blocks:
+        block_value = value_sum / count
+        for index in range(start, end + 1):
+            positions[ordered[index]] = block_value + index * minimum_gap
+    return positions
+
+
 def apply_lineage_focus(
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],
@@ -1327,17 +1365,17 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
     # risk hitting Python's recursion limit.
     layer = dict.fromkeys(valid_ids, 0)
     indegree = {node_id: len(set(parents.get(node_id, []))) for node_id in valid_ids}
-    ready = sorted(node_id for node_id, degree in indegree.items() if degree == 0)
+    ready = [node_id for node_id, degree in indegree.items() if degree == 0]
+    heapq.heapify(ready)
     processed: set[int] = set()
     while ready:
-        node_id = ready.pop(0)
+        node_id = heapq.heappop(ready)
         processed.add(node_id)
         for child in sorted(set(children.get(node_id, []))):
             layer[child] = max(layer[child], layer[node_id] + 1)
             indegree[child] -= 1
             if indegree[child] == 0:
-                ready.append(child)
-                ready.sort()
+                heapq.heappush(ready, child)
     # Malformed lineage data can contain a cycle. Keep it renderable rather than
     # recursing forever; the invalid nodes occupy a deterministic fallback layer.
     if len(processed) != len(valid_ids):
@@ -1390,6 +1428,7 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
     column_gap = _FLOW_COL_GAP + max_task_stagger
     max_count = max((len(nodes) for nodes in by_layer.values()), default=1)
     flow_nodes: list[dict[str, Any]] = []
+    flow_index_by_id: dict[int, int] = {}
     position_by_id: dict[int, dict[str, float]] = {}
     for current_layer in sorted(by_layer):
         layer_nodes = sorted(by_layer[current_layer], key=lambda nid: order_index[nid])
@@ -1405,7 +1444,43 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
                     y=y,
                 )
             )
+            flow_index_by_id[node_id] = len(flow_nodes) - 1
             position_by_id[node_id] = {"x": x, "y": y}
+
+    # Entity nodes have few, meaningful connections: put each at the barycentre
+    # of its neighbours. This makes a single-link entity level with its target
+    # and shortens multi-link fan-in/fan-out on average. Resolve collisions only
+    # in affected columns, using every node in that column as an obstacle.
+    for _current_layer, layer_nodes in sorted(by_layer.items()):
+        entity_ids = [
+            node_id
+            for node_id in layer_nodes
+            if str(node_by_id[node_id].get("kind") or "") == "entity"
+        ]
+        if not entity_ids:
+            continue
+        desired_y = {
+            node_id: position_by_id[node_id]["y"]
+            for node_id in layer_nodes
+        }
+        for node_id in entity_ids:
+            neighbours = set(parents.get(node_id, [])) | set(children.get(node_id, []))
+            neighbour_y = [
+                position_by_id[neighbour]["y"]
+                for neighbour in sorted(neighbours)
+                if neighbour in position_by_id
+            ]
+            if neighbour_y:
+                desired_y[node_id] = sum(neighbour_y) / len(neighbour_y)
+        resolved_y = _separate_node_positions(
+            layer_nodes,
+            desired_y,
+            order_index,
+            _FLOW_ROW_GAP,
+        )
+        for node_id, y in resolved_y.items():
+            position_by_id[node_id]["y"] = y
+            flow_nodes[flow_index_by_id[node_id]]["position"]["y"] = y
 
     min_y = min((position["y"] for position in position_by_id.values()), default=0)
     max_y = max(

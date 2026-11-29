@@ -71,6 +71,75 @@ def test_task_edges_stagger_target_nodes_by_the_same_offset() -> None:
     assert offsets["e1-3"] == 32
 
 
+def test_single_link_entity_matches_its_neighbour_y() -> None:
+    model = {
+        "nodes": [
+            {"id": 0, "label": "root"},
+            _node(1, "warehouse", "entity"),
+            _node(2, "extract", "source"),
+            _node(3, "transform", "mid"),
+        ],
+        "task_links": [
+            {"source": 1, "target": 2, "task": "7", "tasks": ["7"]},
+            {"source": 2, "target": 3, "task": "7", "tasks": ["7"]},
+        ],
+        "task_order": ["7"],
+        "palette": ["#0ea5e9"],
+    }
+
+    nodes, _edges = build_lineage_flow(model)
+    positions = {node["id"]: node["position"] for node in nodes}
+
+    assert positions["1"]["y"] == positions["2"]["y"]
+
+
+def test_entities_at_the_same_y_are_separated_symmetrically() -> None:
+    model = {
+        "nodes": [
+            {"id": 0, "label": "root"},
+            _node(1, "warehouse-a", "entity"),
+            _node(2, "warehouse-b", "entity"),
+            _node(3, "extract", "source"),
+        ],
+        "task_links": [
+            {"source": 1, "target": 3, "task": "7", "tasks": ["7"]},
+            {"source": 2, "target": 3, "task": "7", "tasks": ["7"]},
+        ],
+        "task_order": ["7"],
+        "palette": ["#0ea5e9"],
+    }
+
+    nodes, _edges = build_lineage_flow(model)
+    positions = {node["id"]: node["position"] for node in nodes}
+    target_y = positions["3"]["y"]
+
+    assert positions["1"]["y"] == target_y - 50
+    assert positions["2"]["y"] == target_y + 50
+
+
+def test_entity_y_is_the_barycentre_of_multiple_neighbours() -> None:
+    model = {
+        "nodes": [
+            {"id": 0, "label": "root"},
+            _node(1, "warehouse", "entity"),
+            _node(2, "extract-a", "source"),
+            _node(3, "extract-b", "source"),
+        ],
+        "task_links": [
+            {"source": 1, "target": 2, "task": "7", "tasks": ["7"]},
+            {"source": 1, "target": 3, "task": "8", "tasks": ["8"]},
+        ],
+        "task_order": ["7", "8"],
+        "palette": ["#0ea5e9", "#ec4899"],
+    }
+
+    nodes, _edges = build_lineage_flow(model)
+    positions = {node["id"]: node["position"] for node in nodes}
+
+    expected = (positions["2"]["y"] + positions["3"]["y"]) / 2
+    assert positions["1"]["y"] == expected
+
+
 def test_deep_lineage_chain_does_not_recurse() -> None:
     node_count = 2_500
     model = {
