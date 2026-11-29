@@ -55,9 +55,14 @@ def section_card(
     )
 
 
-def tone_badge(text: str | int | rx.Var, tone: str | rx.Var = "slate") -> rx.Component:
+def tone_badge(
+    text: str | int | rx.Var,
+    tone: str | rx.Var = "slate",
+    *,
+    quiet_neutral: bool = True,
+) -> rx.Component:
     def _badge(current_tone: str) -> rx.Component:
-        if current_tone == "slate":
+        if current_tone == "slate" and quiet_neutral:
             # Neutral values (ids, timestamps, "N/A", zero counts) are not signals —
             # render them as quiet text so they don't compete with the coloured
             # status badges that actually matter.

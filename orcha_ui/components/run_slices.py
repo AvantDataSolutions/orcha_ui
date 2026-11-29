@@ -92,7 +92,7 @@ def _render_segment(segment: Any) -> rx.Component:
     )
 
     return rx.cond(
-        segment["tooltip"] != "",
+        segment["kind"] == "run",
         rx.hover_card.root(
             rx.hover_card.trigger(
                 rx.link(
@@ -110,13 +110,36 @@ def _render_segment(segment: Any) -> rx.Component:
                 display="block",
             ),
             rx.hover_card.content(
-                rx.text(
-                    segment["tooltip"],
-                    size="1",
-                    color="#1e293b",
-                    white_space="pre-line",
-                    font_family="'IBM Plex Mono', monospace",
-                    line_height="1.7",
+                rx.vstack(
+                    rx.foreach(
+                        segment["tooltip"],
+                        lambda field: rx.box(
+                            rx.text(
+                                field["label"],
+                                size="1",
+                                color="#64748b",
+                                weight="bold",
+                                line_height="1.25",
+                                margin="0",
+                            ),
+                            rx.text(
+                                field["value"],
+                                size="1",
+                                color="#1e293b",
+                                white_space="pre-wrap",
+                                font_family="'IBM Plex Mono', monospace",
+                                line_height="1.25",
+                                word_break="break-word",
+                                margin="0",
+                            ),
+                            display="grid",
+                            grid_template_columns="5rem minmax(0, 1fr)",
+                            gap="0.5rem",
+                            width="100%",
+                        ),
+                    ),
+                    spacing="0",
+                    width="100%",
                 ),
                 side="top",
                 side_offset=7,
@@ -125,6 +148,7 @@ def _render_segment(segment: Any) -> rx.Component:
                 border_radius="14px",
                 box_shadow="0 16px 40px rgba(15,23,42,0.13), 0 2px 8px rgba(15,23,42,0.06)",
                 padding="0.65rem 0.85rem",
+                min_width="20rem",
                 max_width="26rem",
             ),
         ),

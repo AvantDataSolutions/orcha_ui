@@ -31,6 +31,11 @@ class DetailField(TypedDict):
     code: bool
 
 
+class RunTooltipField(TypedDict):
+    label: str
+    value: str
+
+
 class RunSliceSegment(TypedDict):
     kind: str
     href: str
@@ -38,7 +43,7 @@ class RunSliceSegment(TypedDict):
     min_width: str
     height: str
     color: str
-    tooltip: str
+    tooltip: list[RunTooltipField]
 
 
 class RunSliceData(TypedDict):
@@ -61,11 +66,11 @@ class SchedulerSummary(TypedDict):
 
 
 class OverviewSummary(TypedDict):
-    """Health counts across the current lookback window (Overview header)."""
-    failed: int
-    warn: int
-    running: int
-    success: int
+    """Task state and latest-run counts for the Overview header."""
+    active: int
+    failing: int
+    error: int
+    failed_24h: int
 
 
 class ScheduleOption(TypedDict):
@@ -100,15 +105,11 @@ class OverviewTaskCard(TypedDict):
     status_tone: str
     highlight_error: bool
     highlight_disabled: bool
-    failure_count: int
-    running_count: int
     last_active: str
     last_active_tone: str
     last_run: str
     next_scheduled: str
-    active_runs: RunSliceData
     recent_runs: RunSliceData
-    timeline: RunSliceData
 
 
 class WorkspaceGroup(TypedDict):
@@ -231,8 +232,6 @@ class LineageLinkRow(TypedDict):
 # ---------------------------------------------------------------------------
 
 class OverviewQueryResult(TypedDict):
-    hours: int
-    end_time_text: str
     last_refreshed: str
     scheduler: SchedulerSummary
     overview_summary: OverviewSummary
@@ -242,8 +241,6 @@ class OverviewQueryResult(TypedDict):
     selected_tags: list[str]
     selected_workspaces: list[str]
     show_disabled: bool
-    display_start_label: str
-    display_end_label: str
 
 
 class TaskDetailQueryResult(TypedDict):

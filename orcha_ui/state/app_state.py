@@ -123,20 +123,21 @@ def _route_param(state: rx.State, name: str) -> str:
 
 
 class OverviewState(rx.State):
-    hours_text: str = "6"
-    end_time_text: str = to_datetime_local(dt.now())
     show_disabled: bool = False
     failures_only: bool = False
     last_refreshed: str = ""
-    display_start_label: str = ""
-    display_end_label: str = ""
     scheduler: SchedulerSummary = {
         "started": "Not Active",
         "started_tone": "red",
         "last_active": "Not Active",
         "last_active_tone": "red",
     }
-    overview_summary: OverviewSummary = {"failed": 0, "warn": 0, "running": 0, "success": 0}
+    overview_summary: OverviewSummary = {
+        "active": 0,
+        "failing": 0,
+        "error": 0,
+        "failed_24h": 0,
+    }
     workspace_groups: list[WorkspaceGroup] = []
     is_loading: bool = True
     tag_filters: list[ToggleFilter] = [{"label": "all", "active": True}]
@@ -150,15 +151,11 @@ class OverviewState(rx.State):
 
     def _apply_payload(self, payload: OverviewQueryResult) -> None:
         self.last_refreshed = payload["last_refreshed"]
-        self.display_start_label = payload["display_start_label"]
-        self.display_end_label = payload["display_end_label"]
         self.scheduler = payload["scheduler"]
         self.overview_summary = payload["overview_summary"]
         self.workspace_groups = payload["workspace_groups"]
         self.selected_tags = payload["selected_tags"]
         self.selected_workspaces = payload["selected_workspaces"]
-        self.hours_text = str(payload["hours"])
-        self.end_time_text = payload["end_time_text"]
         selected_tag_set = set(self.selected_tags)
         self.tag_filters = [
             {"label": tag, "active": tag in selected_tag_set}
@@ -172,8 +169,6 @@ class OverviewState(rx.State):
 
     def _load_payload(self) -> None:
         payload = queries.get_overview_payload(
-            hours=max(_parse_int(self.hours_text, 6), 1),
-            end_time_text=self.end_time_text,
             selected_tags=self.selected_tags,
             selected_workspaces=self.selected_workspaces,
             show_disabled=self.show_disabled,
@@ -194,14 +189,6 @@ class OverviewState(rx.State):
     @rx.event
     def load(self):
         yield from self._reload()
-
-    @rx.event
-    def set_hours_text(self, value: str) -> None:
-        self.hours_text = value
-
-    @rx.event
-    def set_end_time_text(self, value: str) -> None:
-        self.end_time_text = value
 
     @rx.event
     def toggle_show_disabled(self, checked: bool):
@@ -243,11 +230,6 @@ class OverviewState(rx.State):
     def refresh(self):
         yield from self._reload()
         yield rx.toast.info("Overview refreshed")
-
-    @rx.event
-    def set_now(self):
-        self.end_time_text = to_datetime_local(dt.now())
-        yield from self._reload()
 
 
 class TaskDetailState(rx.State):

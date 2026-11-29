@@ -39,6 +39,7 @@ from orcha_ui.services.types import (
     RunHistoryRow,
     RunSliceData,
     RunSliceSegment,
+    RunTooltipField,
     ScheduleCard,
     ScheduleOption,
     SchedulerSummary,
@@ -117,15 +118,12 @@ def list_workspaces() -> list[str]:
 
 def get_overview_payload(
     *,
-    hours: int = 6,
-    end_time_text: str | None = None,
     selected_tags: list[str] | None = None,
     selected_workspaces: list[str] | None = None,
     show_disabled: bool = False,
     failures_only: bool = False,
 ) -> OverviewQueryResult:
-    display_end_time = parse_local_dt(end_time_text, dt.now())
-    display_start_time = display_end_time - td(hours=max(hours, 1))
+    now = dt.now()
 
     all_tasks = tasks.TaskItem.get_all()
     all_tags = list_task_tags()
@@ -162,7 +160,8 @@ def get_overview_payload(
         ]
 
     task_runs: dict[str, list[tasks.RunItem]] = {}
-    overview_summary = {"failed": 0, "warn": 0, "running": 0, "success": 0}
+    overview_summary = {"active": 0, "failing": 0, "error": 0, "failed_24h": 0}
+    failed_window_start = now - td(hours=24)
     for task in filtered_tasks:
         runs = tasks.RunItem.get_all(
             task=task,
@@ -170,13 +169,15 @@ def get_overview_payload(
             since=dt.now() - td(days=10),
         )
         task_runs[str(task.task_idk)] = runs
-        # Health counts across the lookback window, aggregated over all visible tasks.
         for run in runs:
             marker = run.start_time or run.scheduled_time
-            if marker is None or not (display_start_time <= marker <= display_end_time):
-                continue
-            if run.status in overview_summary:
-                overview_summary[run.status] += 1
+            if (
+                run.status == tasks.RunStatusEnum.failed.value
+                and marker is not None
+                and marker >= failed_window_start
+                and marker <= now
+            ):
+                overview_summary["failed_24h"] += 1
 
     scheduler_summary = _build_scheduler_summary()
     workspace_groups: list[WorkspaceGroup] = []
@@ -191,12 +192,17 @@ def get_overview_payload(
             _build_overview_task_card(
                 task=task,
                 all_runs=task_runs.get(str(task.task_idk), []),
-                display_start_time=display_start_time,
-                display_end_time=display_end_time,
             )
             for task in workspace_tasks
         ]
-        overview_summary["running"] += sum(card["running_count"] for card in task_cards)
+        for card in task_cards:
+            if card["status"] == "enabled":
+                if card["highlight_error"]:
+                    overview_summary["failing"] += 1
+                else:
+                    overview_summary["active"] += 1
+            elif card["status"] == "error":
+                overview_summary["error"] += 1
         if failures_only:
             task_cards = [card for card in task_cards if card["highlight_error"]]
         if not task_cards:
@@ -209,15 +215,13 @@ def get_overview_payload(
         )
 
     return {
-        "hours": max(hours, 1),
-        "end_time_text": display_end_time.strftime("%Y-%m-%dT%H:%M"),
         "last_refreshed": seconds_only(dt.now()),
         "scheduler": scheduler_summary,
         "overview_summary": {
-            "failed": overview_summary["failed"],
-            "warn": overview_summary["warn"],
-            "running": overview_summary["running"],
-            "success": overview_summary["success"],
+            "active": overview_summary["active"],
+            "failing": overview_summary["failing"],
+            "error": overview_summary["error"],
+            "failed_24h": overview_summary["failed_24h"],
         },
         "workspace_groups": workspace_groups,
         "available_tags": all_tags,
@@ -225,8 +229,6 @@ def get_overview_payload(
         "selected_tags": selected_tags,
         "selected_workspaces": effective_workspaces or ["All Workspaces"],
         "show_disabled": show_disabled,
-        "display_start_label": format_dt(display_start_time),
-        "display_end_label": format_dt(display_end_time),
     }
 
 
@@ -1435,19 +1437,15 @@ def _build_overview_task_card(
     *,
     task: tasks.TaskItem,
     all_runs: list[tasks.RunItem],
-    display_start_time: dt,
-    display_end_time: dt,
 ) -> OverviewTaskCard:
     all_runs = sorted(all_runs, key=lambda run: run.scheduled_time)
     recent_runs = all_runs[-10:]
-    active_runs = task.get_running_runs()
 
     # Card highlight rules:
     #   red   -> task is in "error" status OR the most recent run failed
     #   grey  -> task is disabled (dimmed at 75% opacity)
     #   none  -> everything else
     # (Timeouts surface as `failed`; `warn` is a softer degraded state.)
-    failure_count = sum(1 for run in recent_runs if run.status == tasks.RunStatusEnum.failed.value)
     last_run_failed = bool(recent_runs) and recent_runs[-1].status == tasks.RunStatusEnum.failed.value
     highlight_error = last_run_failed or task.status == "error"
     highlight_disabled = task.status == "disabled" and not highlight_error
@@ -1474,20 +1472,11 @@ def _build_overview_task_card(
         "status_tone": _tone_for_task_status(task.status),
         "highlight_error": highlight_error,
         "highlight_disabled": highlight_disabled,
-        "failure_count": failure_count,
-        "running_count": len(active_runs),
         "last_active": last_active_delta,
         "last_active_tone": last_active_tone,
         "last_run": format_dt(recent_runs[-1].scheduled_time) if recent_runs else "N/A",
         "next_scheduled": next_scheduled_text,
-        "active_runs": build_compact_run_slices(active_runs),
         "recent_runs": build_compact_run_slices(recent_runs),
-        "timeline": build_run_timeline_data(
-            all_runs=all_runs,
-            display_start_time=display_start_time,
-            display_end_time=display_end_time,
-            display_count=100,
-        ),
     }
 
 
@@ -1501,7 +1490,7 @@ def _blank_segment(start_time: dt, end_time: dt, display_hours: float) -> RunSli
         "min_width": "4px",
         "height": "18px",
         "color": "rgba(148, 163, 184, 0.18)",
-        "tooltip": "",
+        "tooltip": [],
     }
 
 
@@ -1536,16 +1525,21 @@ def _run_segment(run: tasks.RunItem, display_hours: float) -> RunSliceSegment:
     }
 
 
-def _run_tooltip(run: tasks.RunItem) -> str:
-    return "\n".join(
-        [
-            f"Scheduled: {format_dt(run.scheduled_time)}",
-            f"Start: {run_start_time(run)}",
-            f"Duration: {run_duration(run)}",
-            f"Status: {run.status}",
-            f"Config: {safe_json(run.config, indent=2)}",
-        ]
-    )
+def _run_tooltip(run: tasks.RunItem) -> list[RunTooltipField]:
+    fields: list[RunTooltipField] = [
+        {"label": "Scheduled", "value": format_dt(run.scheduled_time)},
+        {"label": "Start", "value": run_start_time(run)},
+        {"label": "Duration", "value": run_duration(run)},
+        {"label": "Status", "value": run.status},
+        {"label": "Config", "value": safe_json(run.config, indent=2)},
+    ]
+    if (
+        run.status == tasks.RunStatusEnum.failed.value
+        and run.output
+        and "message" in run.output
+    ):
+        fields.append({"label": "Message", "value": str(run.output["message"])})
+    return fields
 
 
 def _run_schedule_text(task: tasks.TaskItem, run: tasks.RunItem) -> str:
