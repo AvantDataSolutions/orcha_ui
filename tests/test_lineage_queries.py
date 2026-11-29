@@ -68,7 +68,34 @@ def test_task_edges_stagger_target_nodes_by_the_same_offset() -> None:
     assert positions["3"]["x"] - positions["2"]["x"] == 12
     offsets = {edge["id"]: edge["pathOptions"]["offset"] for edge in edges}
     assert offsets["e1-2"] == 20
-    assert offsets["e1-3"] == 32
+    assert offsets["e1-3"] == 25
+
+
+def test_high_rank_edge_never_bends_back() -> None:
+    task_order = [str(index) for index in range(12)]
+    model = {
+        "nodes": [
+            {"id": 0, "label": "root"},
+            {**_node(1, "low-source", "source"), "groups": ["0"]},
+            {**_node(2, "high-source", "source"), "groups": ["11"]},
+            {**_node(3, "low-target", "sink"), "groups": ["0"]},
+            {**_node(4, "high-target", "sink"), "groups": ["11"]},
+        ],
+        "task_links": [
+            {"source": 1, "target": 3, "task": "0", "tasks": ["0"]},
+            {"source": 2, "target": 4, "task": "11", "tasks": ["11"]},
+        ],
+        "task_order": task_order,
+        "palette": ["#0ea5e9"] * len(task_order),
+    }
+
+    nodes, edges = build_lineage_flow(model)
+    positions = {node["id"]: node["position"]["x"] for node in nodes}
+    offsets = {edge["id"]: edge["pathOptions"]["offset"] for edge in edges}
+
+    # The React Flow source bend is at source-right + offset and the target bend
+    # at target-left - offset. It must remain strictly forward.
+    assert positions["2"] + 180 + offsets["e2-4"] < positions["4"] - offsets["e2-4"]
 
 
 def test_single_link_entity_matches_its_neighbour_y() -> None:

@@ -1058,6 +1058,7 @@ _FLOW_ROW_GAP = 100
 _FLOW_NODE_WIDTH = 180
 _FLOW_NODE_HEIGHT = 48
 _FLOW_TASK_X_STEP = 12
+_FLOW_EDGE_OFFSET_STEP = 5
 _FLOW_TASK_STAGGER_SLOTS = 12
 _FLOW_ROUTING_MARGIN = 24
 _FLOW_ROUTE_LANE_GAP = 28
@@ -1167,7 +1168,7 @@ def _flow_edge(
     color: str,
     tasks: list[str],
     task_colors: dict[str, str],
-    offset: int,
+    offset: float,
     *,
     edge_id: str | None = None,
     marker_end: bool = True,
@@ -1223,6 +1224,15 @@ def _flow_routing_node(node_id: str, x: float, y: float, tasks: list[str]) -> di
     }
 
 
+def _smoothstep_offset(source_x: float, target_x: float, task_slot: int) -> float:
+    """Choose a forward-only bend offset for a right-to-left node connection."""
+    desired = 20 + _FLOW_EDGE_OFFSET_STEP * task_slot
+    free_x = max(0.0, target_x - (source_x + _FLOW_NODE_WIDTH))
+    # React Flow applies offset at both handles. Keeping it below half the free
+    # space guarantees the source bend remains left of the target bend.
+    return min(float(desired), max(0.0, (free_x - 2) / 2))
+
+
 def _separate_node_positions(
     node_ids: list[int],
     desired_y: dict[int, float],
@@ -1239,8 +1249,8 @@ def _separate_node_positions(
     for index, node_id in enumerate(ordered):
         blocks.append((index, index, desired_y[node_id] - index * minimum_gap, 1))
         while len(blocks) >= 2:
-            left_start, left_end, left_sum, left_count = blocks[-2]
-            right_start, right_end, right_sum, right_count = blocks[-1]
+            left_start, _left_end, left_sum, left_count = blocks[-2]
+            _right_start, right_end, right_sum, right_count = blocks[-1]
             if left_sum / left_count <= right_sum / right_count:
                 break
             blocks[-2:] = [
@@ -1496,7 +1506,11 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
         color = task_color.get(representative, "#94a3b8")
         colors = {task_id: task_color.get(task_id, "#94a3b8") for task_id in edge_task_list}
         task_slot = min(task_pos.get(representative, 0), _FLOW_TASK_STAGGER_SLOTS - 1)
-        offset = 20 + _FLOW_TASK_X_STEP * task_slot
+        offset = _smoothstep_offset(
+            position_by_id[source]["x"],
+            position_by_id[target]["x"],
+            task_slot,
+        )
 
         # Long jumps otherwise take a straight smooth-step route through
         # intermediate columns. Route them through two invisible waypoints on an
