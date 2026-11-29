@@ -12,7 +12,7 @@ from orcha_ui.services.types import (
     KvListingResult,
     LabelValueItem,
     LineageLegendItem,
-    LineageLinkRow,
+    LineagePathRow,
     LineageQueryResult,
     LineageTaskFilter,
     LogEntry,
@@ -758,14 +758,14 @@ class LineageState(rx.State):
     task_workspaces: dict[str, str] = {}
     available_workspaces: list[str] = []
     legend: list[LineageLegendItem] = []
-    link_rows: list[LineageLinkRow] = []
+    path_rows: list[LineagePathRow] = []
     flow_nodes: list[dict] = []
     flow_edges: list[dict] = []
     base_flow_nodes: list[dict] = []
     base_flow_edges: list[dict] = []
     node_count: int = 0
     edge_count: int = 0
-    link_row_count: int = 0
+    path_count: int = 0
     graph_summary: str = ""
     path_limit_message: str = ""
     render_limit_message: str = ""
@@ -796,16 +796,16 @@ class LineageState(rx.State):
         self.task_workspaces = payload["task_workspaces"]
         self.available_workspaces = payload["available_workspaces"]
         self.legend = payload["legend"]
-        self.link_rows = payload["link_rows"]
+        self.path_rows = payload["path_rows"]
         self.node_count = payload["node_count"]
         self.edge_count = payload["edge_count"]
-        self.link_row_count = payload["link_row_count"]
+        self.path_count = payload["path_count"]
         self.graph_summary = f"{self.node_count:,} nodes • {self.edge_count:,} connections"
-        visible_path_count = len(self.link_rows)
+        visible_path_count = len(self.path_rows)
         self.path_limit_message = (
-            f"Showing the first {visible_path_count:,} of {self.link_row_count:,} paths. "
+            f"Showing the first {visible_path_count:,} of {self.path_count:,} paths. "
             "Narrow the task selection to review the remaining connections."
-            if self.link_row_count > visible_path_count
+            if self.path_count > visible_path_count
             else ""
         )
         self.render_limit_message = payload["render_limit_message"]

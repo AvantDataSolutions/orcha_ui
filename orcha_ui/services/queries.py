@@ -30,7 +30,7 @@ from orcha_ui.services.types import (
     KvListingResult,
     LabelValueItem,
     LineageLegendItem,
-    LineageLinkRow,
+    LineagePathRow,
     LineageQueryResult,
     LogEntry,
     LogsQueryResult,
@@ -819,22 +819,15 @@ def get_lineage_payload(selected_task_ids: list[str] | None = None) -> LineageQu
     }
     color_lookup = {item["task_id"]: item["color"] for item in legend}
     task_label_lookup = {item["task_id"]: item["label"] for item in legend}
-    all_link_rows: list[LineageLinkRow] = sorted(
-        [
-            {
-                "task_id": str(link["task"]),
-                "task_label": task_label_lookup.get(str(link["task"]), str(link["task"])),
-                "color": color_lookup.get(str(link["task"]), "#64748b"),
-                "source_label": node_lookup.get(int(link["source"]), str(link["source"])),
-                "target_label": node_lookup.get(int(link["target"]), str(link["target"])),
-            }
-            for link in model.get("task_links", [])
-        ],
-        key=lambda row: (row["task_label"], row["source_label"], row["target_label"]),
+    path_rows, path_count = build_lineage_path_rows(
+        model.get("task_links", []),
+        node_lookup,
+        task_label_lookup,
+        color_lookup,
+        max_rows=_LINEAGE_PATH_ROWS_MAX,
     )
     node_count = max(0, len(model.get("nodes", [])) - 1)
     edge_count = len(model.get("task_links", []))
-    link_row_count = len(all_link_rows)
     render_limit_message = ""
     if node_count > _LINEAGE_RENDER_MAX_NODES or edge_count > _LINEAGE_RENDER_MAX_EDGES:
         render_limit_message = (
@@ -852,10 +845,10 @@ def get_lineage_payload(selected_task_ids: list[str] | None = None) -> LineageQu
         "task_workspaces": task_workspaces,
         "available_workspaces": available_workspaces,
         "legend": legend,
-        "link_rows": all_link_rows[:_LINEAGE_PATH_ROWS_MAX],
+        "path_rows": path_rows,
         "node_count": node_count,
         "edge_count": edge_count,
-        "link_row_count": link_row_count,
+        "path_count": path_count,
         "render_limit_message": render_limit_message,
         "flow_nodes": flow_nodes,
         "flow_edges": flow_edges,
@@ -1067,23 +1060,115 @@ _LINEAGE_RENDER_MAX_NODES = 600
 _LINEAGE_RENDER_MAX_EDGES = 1_200
 _LINEAGE_PATH_ROWS_MAX = 500
 
+
+def build_lineage_path_rows(
+    task_links: list[dict[str, Any]],
+    node_lookup: dict[int, str],
+    task_label_lookup: dict[str, str],
+    color_lookup: dict[str, str],
+    *,
+    max_rows: int = _LINEAGE_PATH_ROWS_MAX,
+) -> tuple[list[LineagePathRow], int]:
+    """Build complete source-to-sink routes from task-specific graph edges."""
+    links_by_task: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    for link in task_links:
+        task_ids = link.get("tasks") or [link.get("task")]
+        for raw_task_id in task_ids:
+            task_id = str(raw_task_id or "")
+            if task_id:
+                links_by_task[task_id].append((int(link["source"]), int(link["target"])))
+
+    path_rows: list[LineagePathRow] = []
+    path_count = 0
+
+    def node_sort_key(node_id: int) -> tuple[str, str, int]:
+        label = node_lookup.get(node_id, str(node_id))
+        return label.casefold(), label, node_id
+
+    task_ids = sorted(
+        links_by_task,
+        key=lambda task_id: (task_label_lookup.get(task_id, task_id).casefold(), task_id),
+    )
+    for task_id in task_ids:
+        outgoing: dict[int, set[int]] = {}
+        indegree: dict[int, int] = {}
+        for source, target in links_by_task[task_id]:
+            children = outgoing.setdefault(source, set())
+            indegree.setdefault(source, 0)
+            indegree.setdefault(target, 0)
+            if target not in children:
+                children.add(target)
+                indegree[target] += 1
+
+        ready = [node_id for node_id, degree in indegree.items() if degree == 0]
+        topological_order: list[int] = []
+        remaining_indegree = indegree.copy()
+        while ready:
+            node_id = ready.pop()
+            topological_order.append(node_id)
+            for child_id in outgoing.get(node_id, set()):
+                remaining_indegree[child_id] -= 1
+                if remaining_indegree[child_id] == 0:
+                    ready.append(child_id)
+        if len(topological_order) != len(indegree):
+            raise ValueError(f"Cannot build lineage paths for cyclic task graph {task_id!r}")
+
+        path_counts_from: dict[int, int] = {}
+        for node_id in reversed(topological_order):
+            children = outgoing.get(node_id, set())
+            path_counts_from[node_id] = (
+                sum(path_counts_from[child_id] for child_id in children) if children else 1
+            )
+        starts = sorted(
+            (node_id for node_id, degree in indegree.items() if degree == 0 and outgoing.get(node_id)),
+            key=node_sort_key,
+        )
+        path_count += sum(path_counts_from[node_id] for node_id in starts)
+
+        remaining_rows = max(0, max_rows - len(path_rows))
+        if remaining_rows == 0:
+            continue
+        pending = [(node_id, (node_id,)) for node_id in reversed(starts)]
+        task_label = task_label_lookup.get(task_id, task_id)
+        while pending and remaining_rows:
+            node_id, path = pending.pop()
+            children = sorted(outgoing.get(node_id, set()), key=node_sort_key)
+            if not children:
+                path_rows.append(
+                    {
+                        "task_id": task_id,
+                        "task_label": task_label,
+                        "color": color_lookup.get(task_id, "#64748b"),
+                        "path_label": " → ".join(node_lookup.get(path_node, str(path_node)) for path_node in path),
+                    }
+                )
+                remaining_rows -= 1
+                continue
+            pending.extend(
+                (child_id, path + (child_id,))
+                for child_id in reversed(children)
+            )
+
+    return path_rows, path_count
+
+
 # Box colours keyed by node subtype (falling back to kind). Nodes are coloured
 # by *what they are* (entity / source / transform / sink); edges are coloured by
 # *which task* they belong to, so the two encodings never collide.
 _FLOW_NODE_STYLES: dict[str, dict[str, str]] = {
-    "entity": {"bg": "#e0f2fe", "border": "#0ea5e9", "fg": "#0c4a6e"},
-    "source": {"bg": "#cffafe", "border": "#06b6d4", "fg": "#155e75"},
-    "mid": {"bg": "#f1f5f9", "border": "#64748b", "fg": "#1e293b"},
-    "sink": {"bg": "#ccfbf1", "border": "#14b8a6", "fg": "#115e51"},
+    "entity": {"bg": "#ede9fe", "border": "#7c3aed", "fg": "#4c1d95"},
+    "source": {"bg": "#dbeafe", "border": "#2563eb", "fg": "#1e3a8a"},
+    "mid": {"bg": "#fef3c7", "border": "#d97706", "fg": "#78350f"},
+    "sink": {"bg": "#dcfce7", "border": "#16a34a", "fg": "#14532d"},
 }
 
 # Human-readable layer captions for the diagram, in left-to-right order. Used by
 # the page to render the static node-kind legend that explains box colours.
 LINEAGE_NODE_LEGEND: list[dict[str, str]] = [
-    {"label": "Entity", "color": "#0ea5e9", "hint": "Data store (source end, left / sink end, right)"},
-    {"label": "Source", "color": "#06b6d4", "hint": "Task ingestion step"},
-    {"label": "Transform", "color": "#64748b", "hint": "Intermediate module"},
-    {"label": "Sink", "color": "#14b8a6", "hint": "Final output (right)"},
+    {"label": "Entity", "color": "#7c3aed", "hint": "Data store (source end, left / sink end, right)"},
+    {"label": "Source", "color": "#2563eb", "hint": "Task ingestion step"},
+    {"label": "Transform", "color": "#d97706", "hint": "Intermediate module"},
+    {"label": "Sink", "color": "#16a34a", "hint": "Final output (right)"},
 ]
 
 

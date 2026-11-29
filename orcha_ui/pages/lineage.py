@@ -10,17 +10,20 @@ from orcha_ui.state import LineageState
 
 
 def _node_kind_legend() -> rx.Component:
-    return rx.flex(
+    return rx.box(
         *[
-            rx.hstack(
+            rx.box(
                 legend_chip(item["label"], item["color"]),
-                rx.text(item["hint"], color="#94a3b8", size="1"),
-                spacing="2",
-                align="center",
+                rx.text(item["hint"], color="#94a3b8", size="1", margin="0"),
+                display="flex",
+                flex_direction="row",
+                align_items="center",
+                gap="0.5rem",
             )
             for item in LINEAGE_NODE_LEGEND
         ],
-        wrap="wrap",
+        display="flex",
+        flex_wrap="wrap",
         gap="0.75rem",
         width="100%",
     )
@@ -29,19 +32,44 @@ def _node_kind_legend() -> rx.Component:
 def _task_legend_chip(item: dict) -> rx.Component:
     """A task-colour swatch that highlights its task path on hover and pins on click."""
     pinned = LineageState.pinned_task == item["task_id"]
-    # Inline flex (not rx.hstack) so `align-items: center` is an inline style that
-    # can't be lost to a class-cascade conflict with the global Bootstrap stylesheet.
     return rx.box(
         rx.box(
-            width="14px",
-            height="14px",
-            background_color=item["color"],
-            border_radius="4px",
-            border="1px solid rgba(15,23,42,0.15)",
-            flex_shrink="0",
+            rx.box(
+                width="14px",
+                height="14px",
+                background_color=item["color"],
+                border_radius="4px",
+                border="1px solid rgba(15,23,42,0.15)",
+                flex_shrink="0",
+            ),
+            rx.text(item["label"], size="2", white_space="nowrap", line_height="1", margin="0"),
+            display="flex",
+            flex_direction="row",
+            align_items="center",
+            gap="0.4rem",
+            cursor="pointer",
+            on_click=LineageState.toggle_pin_task(item["task_id"]),
         ),
-        rx.text(item["label"], size="2", white_space="nowrap", line_height="1"),
-        rx.cond(pinned, rx.icon("pin", size=12, color="#475569"), rx.fragment()),
+        rx.cond(
+            pinned,
+            rx.button(
+                rx.icon("pin", size=12, color="#475569", pointer_events="none"),
+                on_click=LineageState.clear_focus,
+                title="Unpin task",
+                aria_label="Unpin task",
+                size="1",
+                variant="ghost",
+                padding="0",
+                min_width="1.5rem",
+                width="1.5rem",
+                height="1.5rem",
+                display="flex",
+                align_items="center",
+                justify_content="center",
+                cursor="pointer",
+            ),
+            rx.fragment(),
+        ),
         display="flex",
         flex_direction="row",
         align_items="center",
@@ -54,7 +82,6 @@ def _task_legend_chip(item: dict) -> rx.Component:
         box_shadow=rx.cond(pinned, "0 1px 6px rgba(15,23,42,0.12)", "none"),
         on_mouse_enter=LineageState.hover_task(item["task_id"]),
         on_mouse_leave=LineageState.unhover_task,
-        on_click=LineageState.toggle_pin_task(item["task_id"]),
     )
 
 
@@ -93,21 +120,21 @@ def _diagram() -> rx.Component:
 
 def _link_row(row: dict) -> rx.Component:
     return rx.box(
-        rx.hstack(
+        rx.box(
             legend_chip(row["task_label"], row["color"]),
-            rx.text(row["source_label"], color="#0f172a", weight="medium"),
-            rx.text("→", color="#64748b"),
-            rx.text(row["target_label"], color="#0f172a", weight="medium"),
-            spacing="3",
-            wrap="wrap",
+            rx.text(row["path_label"], color="#0f172a", weight="medium", white_space="nowrap", margin="0"),
+            display="flex",
+            flex_direction="row",
+            align_items="center",
+            gap="0.75rem",
             width="100%",
-            align="center",
         ),
         border="1px solid rgba(148, 163, 184, 0.18)",
         border_radius="18px",
         background_color="rgba(255,255,255,0.9)",
         padding="0.9rem 1rem",
         width="100%",
+        overflow_x="auto",
     )
 
 
@@ -183,7 +210,7 @@ def lineage_page() -> rx.Component:
                 width="100%",
             ),
             rx.text(
-                "Hover a task to spotlight its path; click to pin it. Click empty canvas to release.",
+                "Hover a task to spotlight its path; click to pin it. Click the pin or empty canvas to release.",
                 color="#94a3b8",
                 size="1",
             ),
@@ -224,10 +251,10 @@ def lineage_page() -> rx.Component:
         ),
         section_card(
             rx.cond(
-                LineageState.link_rows,
+                LineageState.path_rows,
                 rx.box(
                     rx.vstack(
-                        rx.foreach(LineageState.link_rows, _link_row),
+                        rx.foreach(LineageState.path_rows, _link_row),
                         spacing="3",
                         width="100%",
                         align_items="stretch",
@@ -248,7 +275,7 @@ def lineage_page() -> rx.Component:
                 rx.fragment(),
             ),
             title="Lineage Paths",
-            subtitle="The same connections as a readable list. Shared sources and sinks are merged while task-specific intermediate modules remain distinct.",
+            subtitle="Each row traces a complete source-to-sink path; branching tasks appear as multiple paths.",
         ),
         spacing="3",
         width="100%",

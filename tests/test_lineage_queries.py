@@ -1,4 +1,4 @@
-from orcha_ui.services.queries import apply_lineage_focus, build_lineage_flow
+from orcha_ui.services.queries import apply_lineage_focus, build_lineage_flow, build_lineage_path_rows
 
 
 def _node(node_id: int, label: str, subtype: str) -> dict:
@@ -9,6 +9,50 @@ def _node(node_id: int, label: str, subtype: str) -> dict:
         "subtype": subtype,
         "groups": ["7"],
     }
+
+
+def test_lineage_path_rows_join_edges_into_complete_routes() -> None:
+    path_rows, path_count = build_lineage_path_rows(
+        [
+            {"source": 1, "target": 2, "task": "7", "tasks": ["7"]},
+            {"source": 2, "target": 3, "task": "7", "tasks": ["7"]},
+            {"source": 3, "target": 4, "task": "7", "tasks": ["7"]},
+        ],
+        {1: "warehouse", 2: "read", 3: "transform", 4: "write"},
+        {"7": "Sync web events"},
+        {"7": "#2563eb"},
+    )
+
+    assert path_count == 1
+    assert path_rows == [
+        {
+            "task_id": "7",
+            "task_label": "Sync web events",
+            "color": "#2563eb",
+            "path_label": "warehouse → read → transform → write",
+        }
+    ]
+
+
+def test_lineage_path_rows_keep_branches_and_shared_task_edges() -> None:
+    path_rows, path_count = build_lineage_path_rows(
+        [
+            {"source": 1, "target": 2, "task": "7", "tasks": ["7", "8"]},
+            {"source": 2, "target": 3, "task": "7", "tasks": ["7", "8"]},
+            {"source": 2, "target": 4, "task": "7", "tasks": ["7", "8"]},
+        ],
+        {1: "source", 2: "transform", 3: "sink A", 4: "sink B"},
+        {"7": "First task", "8": "Second task"},
+        {"7": "#2563eb", "8": "#16a34a"},
+        max_rows=3,
+    )
+
+    assert path_count == 4
+    assert [(row["task_label"], row["path_label"]) for row in path_rows] == [
+        ("First task", "source → transform → sink A"),
+        ("First task", "source → transform → sink B"),
+        ("Second task", "source → transform → sink A"),
+    ]
 
 
 def test_long_lineage_jump_routes_outside_real_nodes() -> None:

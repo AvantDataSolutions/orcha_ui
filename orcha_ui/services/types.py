@@ -224,12 +224,11 @@ class LineageLegendItem(TypedDict):
     color: str
 
 
-class LineageLinkRow(TypedDict):
+class LineagePathRow(TypedDict):
     task_id: str
     task_label: str
     color: str
-    source_label: str
-    target_label: str
+    path_label: str
 
 
 # ---------------------------------------------------------------------------
@@ -306,10 +305,10 @@ class LineageQueryResult(TypedDict):
     task_workspaces: dict[str, str]
     available_workspaces: list[str]
     legend: list[LineageLegendItem]
-    link_rows: list[LineageLinkRow]
+    path_rows: list[LineagePathRow]
     node_count: int
     edge_count: int
-    link_row_count: int
+    path_count: int
     render_limit_message: str
     flow_nodes: list[dict[str, Any]]
     flow_edges: list[dict[str, Any]]

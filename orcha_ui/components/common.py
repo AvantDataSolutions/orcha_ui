@@ -234,7 +234,7 @@ def legend_chip(label: str | rx.Var, color: str | rx.Var) -> rx.Component:
             border="1px solid rgba(15,23,42,0.15)",
             flex_shrink="0",
         ),
-        rx.text(label, size="2", white_space="nowrap", line_height="1"),
+        rx.text(label, size="2", white_space="nowrap", line_height="1", margin="0"),
         display="flex",
         flex_direction="row",
         align_items="center",
