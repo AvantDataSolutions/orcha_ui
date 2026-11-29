@@ -234,6 +234,8 @@ class OverviewState(rx.State):
 
 
 class TaskDetailState(rx.State):
+    workspace_picker_items: list[str] = []
+    selected_workspace: str = "All"
     task_picker_items: list[str] = []
     task_picker_lookup: dict[str, str] = {}
     selected_task_label: str = ""
@@ -254,6 +256,8 @@ class TaskDetailState(rx.State):
         return self.exists
 
     def _apply_payload(self, payload: TaskDetailQueryResult) -> None:
+        self.workspace_picker_items = payload["workspace_options"]
+        self.selected_workspace = payload["selected_workspace"]
         items, lookup, _reverse, selected_label = _build_picker(
             payload["task_options"],  # type: ignore[arg-type]
             payload["selected_task_id"],
@@ -287,15 +291,30 @@ class TaskDetailState(rx.State):
             self.selected_schedule_label = ""
             self.manual_config_text = "{}"
 
-    def _load_task(self, task_id: str | None) -> None:
-        payload = queries.get_task_detail_payload(task_id)
+    def _load_task(self, task_id: str | None, workspace: str | None = None) -> None:
+        payload = queries.get_task_detail_payload(task_id, workspace)
         self._apply_payload(payload)
 
     @rx.event
     def load_from_route(self) -> None:
         self.status_message = "Ready."
         self.status_tone = "blue"
-        self._load_task(_route_param(self, "task_id"))
+        self._load_task(_route_param(self, "task_id"), self.selected_workspace)
+
+    @rx.event
+    def select_workspace(self, workspace: str) -> rx.event.EventSpec:
+        self.selected_workspace = workspace if workspace in self.workspace_picker_items else "All"
+        task_options = queries.list_task_options(self.selected_workspace)
+        task_items, task_lookup, _task_reverse, selected_task_label = _build_picker(
+            task_options,
+            str(self.task["task_id"]),
+        )
+        self.task_picker_items = task_items
+        self.task_picker_lookup = task_lookup
+        self.selected_task_label = selected_task_label
+        task_id = task_lookup.get(selected_task_label, "")
+        self._load_task(task_id, self.selected_workspace)
+        return rx.redirect(f"/task_details/{task_id}" if task_id else "/task_details")
 
     @rx.event
     def select_task_label(self, label: str) -> rx.event.EventSpec:
@@ -303,7 +322,7 @@ class TaskDetailState(rx.State):
         self.selected_task_label = label
         self.status_message = "Ready."
         self.status_tone = "blue"
-        self._load_task(task_id)
+        self._load_task(task_id, self.selected_workspace)
         if task_id:
             return rx.redirect(f"/task_details/{task_id}")
         return rx.redirect("/task_details")
@@ -323,7 +342,7 @@ class TaskDetailState(rx.State):
         if not task_id:
             return rx.toast.error("Task not found")
         message = queries.toggle_task_status(task_id)
-        self._load_task(task_id)
+        self._load_task(task_id, self.selected_workspace)
         return rx.toast.success(message)
 
     @rx.event
@@ -339,7 +358,7 @@ class TaskDetailState(rx.State):
         task_id = str(self.task["task_id"])
         self.show_cancel_modal = False
         message = queries.cancel_unstarted_runs(task_id)
-        self._load_task(task_id)
+        self._load_task(task_id, self.selected_workspace)
         return rx.toast.success(message)
 
     @rx.event
@@ -347,7 +366,7 @@ class TaskDetailState(rx.State):
         task_id = str(self.task["task_id"])
         schedule_id = self.schedule_picker_lookup.get(self.selected_schedule_label, "")
         message, _run_id = queries.create_manual_run(task_id, schedule_id, self.manual_config_text)
-        self._load_task(task_id)
+        self._load_task(task_id, self.selected_workspace)
         return _result_toast("created" in message.lower(), message)
 
     @rx.event
@@ -364,9 +383,9 @@ class TaskDetailState(rx.State):
         self.show_delete_modal = False
         deleted, message = queries.delete_task(task_id)
         if deleted:
-            self._apply_payload(queries.get_task_detail_payload(None))
+            self._apply_payload(queries.get_task_detail_payload(None, self.selected_workspace))
             return [rx.toast.success(message), rx.redirect("/overview")]
-        self._load_task(task_id)
+        self._load_task(task_id, self.selected_workspace)
         return rx.toast.error(message)
 
 

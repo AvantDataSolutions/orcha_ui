@@ -31,6 +31,10 @@ class DetailField(TypedDict):
     code: bool
 
 
+class TaskDetailField(DetailField):
+    column_span: str
+
+
 class RunTooltipField(TypedDict):
     label: str
     value: str
@@ -126,7 +130,7 @@ class TaskDetailPayload(TypedDict):
     status_tone: str
     toggle_label: str
     toggle_tone: str
-    fields: list[DetailField]
+    fields: list[TaskDetailField]
     schedule_cards: list[ScheduleCard]
     schedule_options: list[ScheduleOption]
     default_schedule_value: str
@@ -246,6 +250,8 @@ class OverviewQueryResult(TypedDict):
 
 class TaskDetailQueryResult(TypedDict):
     exists: bool
+    workspace_options: list[str]
+    selected_workspace: str
     task_options: list[LabelValueItem]
     selected_task_id: str
     task: TaskDetailPayload | None

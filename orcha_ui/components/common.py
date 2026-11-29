@@ -55,6 +55,34 @@ def section_card(
     )
 
 
+def workspace_selector(
+    items: list[str] | rx.Var,
+    value: str | rx.Var,
+    on_change: Any,
+) -> rx.Component:
+    return rx.box(
+        rx.text(
+            "Workspace",
+            size="2",
+            color="#64748b",
+            text_transform="uppercase",
+            letter_spacing="0.06em",
+        ),
+        rx.select(
+            items,
+            value=value,
+            on_change=on_change,
+            placeholder="Select a workspace",
+            width="100%",
+            min_width="0",
+            max_width="100%",
+            overflow="hidden",
+        ),
+        min_width="0",
+        width="100%",
+    )
+
+
 def tone_badge(
     text: str | int | rx.Var,
     tone: str | rx.Var = "slate",
@@ -152,7 +180,12 @@ def metric(label: str | rx.Var, value: str | int | rx.Var, tone: str | rx.Var = 
     )
 
 
-def pre_block(text: str | rx.Var, *, min_height: str = "6rem") -> rx.Component:
+def pre_block(
+    text: str | rx.Var,
+    *,
+    min_height: str = "6rem",
+    max_height: str = "36rem",
+) -> rx.Component:
     return rx.box(
         rx.text(
             text,
@@ -168,7 +201,7 @@ def pre_block(text: str | rx.Var, *, min_height: str = "6rem") -> rx.Component:
         padding="1rem",
         width="100%",
         min_height=min_height,
-        max_height="36rem",
+        max_height=max_height,
         overflow="auto",
     )
 

@@ -2,7 +2,15 @@ from __future__ import annotations
 
 import reflex as rx
 
-from orcha_ui.components.common import detail_field, empty_state, overlay_panel, pre_block, section_card, tone_badge
+from orcha_ui.components.common import (
+    detail_field,
+    empty_state,
+    overlay_panel,
+    pre_block,
+    section_card,
+    tone_badge,
+    workspace_selector,
+)
 from orcha_ui.components.layout import app_shell
 from orcha_ui.components.run_slices import timeline_strip
 from orcha_ui.state import TaskDetailState
@@ -11,37 +19,78 @@ from orcha_ui.state import TaskDetailState
 def _task_field(field: dict) -> rx.Component:
     return rx.box(
         detail_field(field["label"], field["value"], field["tone"], field["code"]),
-        flex="1",
-        min_width="15rem",
+        grid_column=rx.breakpoints(
+            initial="span 12",
+            md="span 6",
+            xl=field["column_span"],
+        ),
+        width="100%",
+        max_width="100%",
+        min_width="0",
+        overflow_wrap="anywhere",
     )
 
 
 def _schedule_card(card: dict) -> rx.Component:
     return rx.box(
-        rx.vstack(
-            rx.hstack(
-                rx.text("Frequency", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
-                rx.spacer(),
+        rx.box(
+            rx.vstack(
+                rx.text(
+                    "Frequency",
+                    size="1",
+                    color="#64748b",
+                    text_transform="uppercase",
+                    letter_spacing="0.06em",
+                ),
                 tone_badge(card["frequency"], "blue"),
-                width="100%",
+                spacing="1",
+                align_items="start",
             ),
-            rx.text("Config", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
-            pre_block(card["config_text"], min_height="4rem"),
-            rx.text("Trigger Runs", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
-            rx.flex(
-                rx.foreach(card["trigger_runs"], lambda item: tone_badge(item, "slate")),
-                wrap="wrap",
-                gap="0.5rem",
-                width="100%",
+            rx.vstack(
+                rx.text(
+                    "Trigger Runs",
+                    size="1",
+                    color="#64748b",
+                    text_transform="uppercase",
+                    letter_spacing="0.06em",
+                ),
+                rx.flex(
+                    rx.foreach(card["trigger_runs"], lambda item: tone_badge(item, "slate")),
+                    wrap="wrap",
+                    gap="0.35rem",
+                    width="100%",
+                ),
+                spacing="1",
+                align_items="start",
             ),
-            spacing="2",
-            align_items="stretch",
+            rx.vstack(
+                rx.text(
+                    "Config",
+                    size="1",
+                    color="#64748b",
+                    text_transform="uppercase",
+                    letter_spacing="0.06em",
+                ),
+                pre_block(card["config_text"], min_height="0", max_height="8rem"),
+                spacing="1",
+                align_items="stretch",
+                min_width="0",
+            ),
+            display="grid",
+            grid_template_columns=rx.breakpoints(
+                initial="minmax(0, 1fr)",
+                md="minmax(9rem, 0.45fr) minmax(12rem, 0.75fr) minmax(0, 2fr)",
+            ),
+            gap="0.75rem",
+            align_items="start",
             width="100%",
         ),
-        padding="0.75rem",
-        border_radius="12px",
-        border="1px solid rgba(148, 163, 184, 0.22)",
-        background_color="rgba(255,255,255,0.92)",
+        padding="0.65rem 0.8rem",
+        border_radius="10px",
+        border="1px solid rgba(148, 163, 184, 0.28)",
+        border_left="3px solid #38bdf8",
+        background_color="#f8fafc",
+        min_width="0",
         width="100%",
     )
 
@@ -73,7 +122,12 @@ def _history_row(row: dict) -> rx.Component:
 
 def task_details_page() -> rx.Component:
     picker = section_card(
-        rx.flex(
+        rx.box(
+            workspace_selector(
+                TaskDetailState.workspace_picker_items,
+                TaskDetailState.selected_workspace,
+                TaskDetailState.select_workspace,
+            ),
             rx.box(
                 rx.text("Task", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
                 rx.select(
@@ -82,13 +136,21 @@ def task_details_page() -> rx.Component:
                     on_change=TaskDetailState.select_task_label,
                     placeholder="Select a task",
                     width="100%",
+                    min_width="0",
+                    max_width="100%",
+                    overflow="hidden",
                 ),
-                flex="1",
-                min_width="22rem",
+                min_width="0",
+                width="100%",
             ),
-            wrap="wrap",
+            display="grid",
+            grid_template_columns=rx.breakpoints(
+                initial="minmax(0, 1fr)",
+                lg="minmax(8rem, 0.6fr) minmax(0, 1.6fr)",
+            ),
             gap="1rem",
             width="100%",
+            min_width="0",
         ),
         title="Task Picker",
         subtitle="Choose the task to inspect and manage.",
@@ -98,20 +160,31 @@ def task_details_page() -> rx.Component:
         TaskDetailState.has_task,
         rx.vstack(
             section_card(
-                rx.flex(
+                rx.box(
                     rx.foreach(TaskDetailState.task["fields"], _task_field),
-                    wrap="wrap",
-                    gap="1rem",
+                    display="grid",
+                    grid_template_columns="repeat(12, minmax(0, 1fr))",
+                    gap="0.9rem 1rem",
                     width="100%",
                 ),
-                title=TaskDetailState.task["name"],
-                subtitle=TaskDetailState.task["description"],
-                actions=rx.hstack(
+                title="Task Details",
+                actions=rx.flex(
                     rx.button(TaskDetailState.task["toggle_label"], on_click=TaskDetailState.toggle_task, color_scheme="cyan"),
-                    rx.button("Cancel Unstarted", on_click=TaskDetailState.ask_cancel_unstarted, variant="soft", color_scheme="amber"),
+                    rx.button(
+                        "Cancel Unstarted",
+                        on_click=TaskDetailState.ask_cancel_unstarted,
+                        variant="solid",
+                        color_scheme="amber",
+                    ),
                     rx.button("Delete Task", on_click=TaskDetailState.ask_delete_task, color_scheme="red"),
+                    wrap="wrap",
                     spacing="3",
                 ),
+            ),
+            section_card(
+                timeline_strip(TaskDetailState.task["recent_runs_timeline"]),
+                title="Recent Runs",
+                subtitle="Run activity across the last two days for the selected task.",
             ),
             section_card(
                 rx.flex(
@@ -131,11 +204,6 @@ def task_details_page() -> rx.Component:
                         rx.text("Actions", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
                         rx.hstack(
                             rx.button("Create Manual Run", on_click=TaskDetailState.create_manual_run, color_scheme="cyan"),
-                            rx.link(
-                                rx.button("Open Current Task", variant="soft", color_scheme="gray"),
-                                href=TaskDetailState.task["task_href"],
-                                text_decoration="none",
-                            ),
                             spacing="3",
                         ),
                     ),
@@ -156,21 +224,16 @@ def task_details_page() -> rx.Component:
             section_card(
                 rx.cond(
                     TaskDetailState.task["schedule_cards"],
-                    rx.flex(
+                    rx.vstack(
                         rx.foreach(TaskDetailState.task["schedule_cards"], _schedule_card),
-                        wrap="wrap",
-                        gap="1rem",
+                        spacing="2",
+                        align_items="stretch",
                         width="100%",
                     ),
                     empty_state("No Schedules", "This task only supports manual or trigger-based runs."),
                 ),
                 title="Schedules",
                 subtitle="Configured schedules and trigger dependencies for the selected task.",
-            ),
-            section_card(
-                timeline_strip(TaskDetailState.task["recent_runs_timeline"]),
-                title="Recent Runs",
-                subtitle="Run activity across the last two days for the selected task.",
             ),
             section_card(
                 rx.box(

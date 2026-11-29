@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import reflex as rx
 
-from orcha_ui.components.common import detail_field, empty_state, overlay_panel, pre_block, section_card
+from orcha_ui.components.common import (
+    detail_field,
+    empty_state,
+    overlay_panel,
+    pre_block,
+    section_card,
+    workspace_selector,
+)
 from orcha_ui.components.layout import app_shell
 from orcha_ui.state import RunDetailState
 
@@ -18,20 +25,10 @@ def _run_field(field: dict) -> rx.Component:
 def run_details_page() -> rx.Component:
     picker = section_card(
         rx.box(
-            rx.box(
-                rx.text("Workspace", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),
-                rx.select(
-                    RunDetailState.workspace_picker_items,
-                    value=RunDetailState.selected_workspace,
-                    on_change=RunDetailState.select_workspace,
-                    placeholder="Select a workspace",
-                    width="100%",
-                    min_width="0",
-                    max_width="100%",
-                    overflow="hidden",
-                ),
-                min_width="0",
-                width="100%",
+            workspace_selector(
+                RunDetailState.workspace_picker_items,
+                RunDetailState.selected_workspace,
+                RunDetailState.select_workspace,
             ),
             rx.box(
                 rx.text("Task", size="2", color="#64748b", text_transform="uppercase", letter_spacing="0.06em"),

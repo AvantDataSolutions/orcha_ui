@@ -43,6 +43,7 @@ from orcha_ui.services.types import (
     ScheduleCard,
     ScheduleOption,
     SchedulerSummary,
+    TaskDetailField,
     TaskDetailQueryResult,
     ThreadInstanceGroup,
     ThreadRow,
@@ -238,20 +239,37 @@ def get_overview_payload(
     }
 
 
-def get_task_detail_payload(task_id: str | None) -> TaskDetailQueryResult:
-    options = list_task_options()
+def get_task_detail_payload(
+    task_id: str | None,
+    workspace: str | None = None,
+) -> TaskDetailQueryResult:
+    workspace_options = list_run_workspaces()
+    requested_workspace = workspace if workspace in workspace_options else "All"
+    task = tasks.TaskItem.get(task_id) if task_id else None
+    selected_workspace = requested_workspace
+    if (
+        task is not None
+        and selected_workspace != "All"
+        and selected_workspace != _task_workspace(task)
+    ):
+        selected_workspace = _task_workspace(task)
+    options = list_task_options(selected_workspace)
+
     if not task_id:
         return {
             "exists": False,
+            "workspace_options": workspace_options,
+            "selected_workspace": selected_workspace,
             "task_options": options,
             "selected_task_id": "",
             "task": None,
         }
 
-    task = tasks.TaskItem.get(task_id)
     if task is None:
         return {
             "exists": False,
+            "workspace_options": workspace_options,
+            "selected_workspace": selected_workspace,
             "task_options": options,
             "selected_task_id": str(task_id),
             "task": None,
@@ -295,15 +313,63 @@ def get_task_detail_payload(task_id: str | None) -> TaskDetailQueryResult:
     if not schedule_options:
         schedule_options = [{"label": "No schedules", "value": "", "config_text": default_manual_config}]
 
-    fields: list[DetailField] = [
-        {"label": "Task ID", "value": str(task.task_idk), "tone": "slate", "code": False},
-        {"label": "Name", "value": task.name, "tone": "slate", "code": False},
-        {"label": "Description", "value": task.description or "N/A", "tone": "slate", "code": False},
-        {"label": "Thread Group", "value": str(task.thread_group), "tone": "slate", "code": False},
-        {"label": "Tags", "value": ", ".join(task.task_tags) if task.task_tags else "None", "tone": "slate", "code": False},
-        {"label": "Status", "value": task.status, "tone": _tone_for_task_status(task.status), "code": False},
-        {"label": "Last Active", "value": f"{format_dt(task.last_active)} ({seconds_only(dt.now() - task.last_active)})", "tone": "slate", "code": False},
-        {"label": "Metadata", "value": safe_json(task.task_metadata, indent=4), "tone": "slate", "code": True},
+    fields: list[TaskDetailField] = [
+        {
+            "label": "Task ID",
+            "value": str(task.task_idk),
+            "tone": "slate",
+            "code": False,
+            "column_span": "span 2",
+        },
+        {
+            "label": "Name",
+            "value": task.name,
+            "tone": "slate",
+            "code": False,
+            "column_span": "span 3",
+        },
+        {
+            "label": "Thread Group",
+            "value": str(task.thread_group),
+            "tone": "slate",
+            "code": False,
+            "column_span": "span 2",
+        },
+        {
+            "label": "Tags",
+            "value": ", ".join(task.task_tags) if task.task_tags else "None",
+            "tone": "slate",
+            "code": False,
+            "column_span": "span 2",
+        },
+        {
+            "label": "Last Active",
+            "value": f"{format_dt(task.last_active)} ({seconds_only(dt.now() - task.last_active)})",
+            "tone": "slate",
+            "code": False,
+            "column_span": "span 2",
+        },
+        {
+            "label": "Status",
+            "value": task.status,
+            "tone": _tone_for_task_status(task.status),
+            "code": False,
+            "column_span": "span 1",
+        },
+        {
+            "label": "Description",
+            "value": task.description or "N/A",
+            "tone": "slate",
+            "code": False,
+            "column_span": "span 7",
+        },
+        {
+            "label": "Metadata",
+            "value": safe_json(task.task_metadata, indent=4),
+            "tone": "slate",
+            "code": True,
+            "column_span": "span 5",
+        },
     ]
 
     run_history_rows: list[RunHistoryRow] = [
@@ -322,6 +388,8 @@ def get_task_detail_payload(task_id: str | None) -> TaskDetailQueryResult:
 
     return {
         "exists": True,
+        "workspace_options": workspace_options,
+        "selected_workspace": selected_workspace,
         "task_options": options,
         "selected_task_id": str(task.task_idk),
         "task": {
