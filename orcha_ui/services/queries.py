@@ -9,9 +9,12 @@ from datetime import datetime as dt
 from datetime import timedelta as td
 from typing import Any
 
-from orcha.core import scheduler, tasks, thread_monitor
+from orcha.core import database, scheduler, tables, tasks, thread_monitor
 from orcha.utils import kvdb
 from orcha.utils.log import LogManager
+from sqlalchemy import String, bindparam, case, func, select, true
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.engine import Row
 from orcha_ui.constants import NODE_KIND_COLORS
 from orcha_ui.services.formatting import (
     format_dt,
@@ -72,6 +75,9 @@ _THREAD_UNHEALTHY_STATES = {"errored", "stalled", "crashed"}
 
 # Number of runs shown in the strip on each overview task card.
 _OVERVIEW_CARD_RUNS = 10
+
+# What the run strip renderers read: a full run, or a row holding just those columns.
+RunLike = tasks.RunItem | Row[Any]
 
 
 def list_task_options(workspace: str | None = None) -> list[LabelValueItem]:
@@ -171,27 +177,13 @@ def get_overview_payload(
             if task.status not in {"disabled", "deleted"}
         ]
 
-    task_runs: dict[str, list[tasks.RunItem]] = {}
-    overview_summary = {"active": 0, "failing": 0, "error": 0, "failed_24h": 0}
-    failed_window_start = now - td(hours=24)
-    runs_since = now - td(days=10)
-    for task in filtered_tasks:
-        # Fetch only what the page shows. Loading every run in the window, each
-        # with its output JSON, is far too slow for frequently scheduled tasks.
-        task_runs[str(task.task_idk)] = tasks.RunItem.get_all(
-            task=task,
-            since=runs_since,
-            max_count=_OVERVIEW_CARD_RUNS,
-        )
-        failed_runs = tasks.RunItem.get_all(
-            task=task,
-            since=runs_since,
-            status=tasks.RunStatusEnum.failed.value,
-        )
-        for run in failed_runs:
-            marker = run.start_time or run.scheduled_time
-            if failed_window_start <= marker <= now:
-                overview_summary["failed_24h"] += 1
+    task_runs, failed_24h = _fetch_overview_runs(
+        [str(task.task_idk) for task in filtered_tasks],
+        since=now - td(days=10),
+        failed_window_start=now - td(hours=24),
+        now=now,
+    )
+    overview_summary = {"active": 0, "failing": 0, "error": 0, "failed_24h": failed_24h}
 
     scheduler_summary = _build_scheduler_summary()
     workspace_groups: list[WorkspaceGroup] = []
@@ -244,6 +236,66 @@ def get_overview_payload(
         "selected_workspaces": effective_workspaces or ["All Workspaces"],
         "show_disabled": show_disabled,
     }
+
+
+def _fetch_overview_runs(
+    task_ids: list[str],
+    *,
+    since: dt,
+    failed_window_start: dt,
+    now: dt,
+) -> tuple[dict[str, list[Row[Any]]], int]:
+    """
+    Read the run data for the whole overview page in two queries, however many
+    tasks there are.
+
+    Returns the latest runs for each task, and the number of runs across those
+    tasks that failed between failed_window_start and now.
+    """
+    task_runs: dict[str, list[Row[Any]]] = defaultdict(list)
+    if not task_ids:
+        return task_runs, 0
+
+    runs = tables.runs
+    failed = tasks.RunStatusEnum.failed.value
+
+    # A lateral join takes the newest few runs of each task straight off the
+    # (task_idf, scheduled_time) index, without reading the rest of its history.
+    ids = func.unnest(bindparam("task_ids", task_ids, ARRAY(String))).table_valued("task_idk").render_derived(name="ids")
+    latest = (
+        select(
+            runs.c.task_idf,
+            runs.c.run_idk,
+            runs.c.scheduled_time,
+            runs.c.start_time,
+            runs.c.end_time,
+            runs.c.last_active,
+            runs.c.status,
+            runs.c.progress,
+            runs.c.config,
+            # The page only reads output for failed runs, and it can be large.
+            case((runs.c.status == failed, runs.c.output)).label("output"),
+        )
+        .where(runs.c.task_idf == ids.c.task_idk, runs.c.scheduled_time >= since)
+        .order_by(runs.c.scheduled_time.desc())
+        .limit(_OVERVIEW_CARD_RUNS)
+        .lateral("latest")
+    )
+    failed_count = (
+        select(func.count())
+        .select_from(runs)
+        .where(
+            runs.c.task_idf.in_(task_ids),
+            runs.c.status == failed,
+            runs.c.scheduled_time >= since,
+            func.coalesce(runs.c.start_time, runs.c.scheduled_time).between(failed_window_start, now),
+        )
+    )
+
+    with database.session_maker.begin() as session:
+        for run in session.execute(select(latest).select_from(ids.join(latest, true()))):
+            task_runs[run.task_idf].append(run)
+        return task_runs, session.execute(failed_count).scalar_one()
 
 
 def get_task_detail_payload(
@@ -1764,7 +1816,7 @@ _TIMELINE_MIN_SLOT = 1 / 600
 _TIMELINE_MAX_LANES = 4
 
 
-def build_compact_run_slices(task_runs: list[tasks.RunItem]) -> RunSliceData:
+def build_compact_run_slices(task_runs: list[RunLike]) -> RunSliceData:
     # Equal-width chips that fill the whole strip, so a short run of runs reads as a
     # full status bar rather than a few chips stranded in an empty track.
     count = len(task_runs)
@@ -1947,7 +1999,7 @@ def _build_scheduler_summary() -> SchedulerSummary:
 def _build_overview_task_card(
     *,
     task: tasks.TaskItem,
-    all_runs: list[tasks.RunItem],
+    all_runs: list[RunLike],
 ) -> OverviewTaskCard:
     all_runs = sorted(all_runs, key=lambda run: run.scheduled_time)
     recent_runs = all_runs[-_OVERVIEW_CARD_RUNS:]
@@ -1991,7 +2043,7 @@ def _build_overview_task_card(
     }
 
 
-def _run_bounds(run: tasks.RunItem) -> tuple[dt, dt]:
+def _run_bounds(run: RunLike) -> tuple[dt, dt]:
     """Effective [start, end] used to both size and position a run on the timeline."""
     start_time = run.start_time if run.start_time is not None else run.scheduled_time
     if run.end_time is not None:
@@ -2047,7 +2099,7 @@ def _stack_runs(
 
 
 def _run_segment(
-    run: tasks.RunItem,
+    run: RunLike,
     *,
     left: float,
     width: float,
@@ -2065,7 +2117,7 @@ def _run_segment(
     }
 
 
-def _run_tooltip(run: tasks.RunItem) -> list[RunTooltipField]:
+def _run_tooltip(run: RunLike) -> list[RunTooltipField]:
     fields: list[RunTooltipField] = [
         {"label": "Scheduled", "value": format_dt(run.scheduled_time)},
         {"label": "Start", "value": run_start_time(run)},
