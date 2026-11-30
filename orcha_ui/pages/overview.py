@@ -133,7 +133,13 @@ def _filters_card() -> rx.Component:
 def _task_strip(label: str, content: rx.Component) -> rx.Component:
     return rx.box(
         rx.vstack(
-            rx.text(label, size="2", color="#64748b", margin="0", line_height="1.1"),
+            rx.text(
+                label,
+                size="2",
+                color="#64748b",
+                line_height="1.1",
+                margin="0 0 3px 0",
+            ),
             rx.box(content, width="100%"),
             spacing="0",
             width="100%",
@@ -165,6 +171,7 @@ def _task_fact(
             text_transform="uppercase",
             letter_spacing="0.06em",
             line_height="1.1",
+            margin="0 0 3px 0",
         ),
         rx.text(value, size="2", color=color, weight="medium", line_height="1.35"),
         spacing="1",
