@@ -29,14 +29,20 @@ def _control(
 
 
 def _scheduler_card() -> rx.Component:
+    metrics = (
+        metric("Started", OverviewState.scheduler["started"], OverviewState.scheduler["started_tone"]),
+        metric("Last Active", OverviewState.scheduler["last_active"], OverviewState.scheduler["last_active_tone"]),
+        metric("Last Refreshed", OverviewState.last_refreshed, "slate"),
+    )
     return section_card(
+        # A wrapping flex row rather than an equal-column grid: each metric takes
+        # the width its content needs (the timestamp is much wider than the
+        # others), sitting side by side where they fit and wrapping where not.
         rx.box(
-            metric("Started", OverviewState.scheduler["started"], OverviewState.scheduler["started_tone"]),
-            metric("Last Active", OverviewState.scheduler["last_active"], OverviewState.scheduler["last_active_tone"]),
-            metric("Last Refreshed", OverviewState.last_refreshed, "slate"),
-            display="grid",
-            grid_template_columns="1fr",
-            gap="0.65rem",
+            *[rx.box(item, flex="1 1 auto") for item in metrics],
+            display="flex",
+            flex_wrap="wrap",
+            gap="0.65rem 1rem",
             width="100%",
         ),
         title="Scheduler",
