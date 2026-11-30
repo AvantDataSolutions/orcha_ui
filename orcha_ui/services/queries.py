@@ -1753,22 +1753,19 @@ def build_lineage_flow(model: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
     return flow_nodes, flow_edges
 
 
+# Timeline stacking: runs starting closer together than this fraction of the window
+# count as overlapping, and no more than this many are stacked on top of each other.
+_TIMELINE_MIN_SLOT = 1 / 600
+_TIMELINE_MAX_LANES = 4
+
+
 def build_compact_run_slices(task_runs: list[tasks.RunItem]) -> RunSliceData:
     # Equal-width chips that fill the whole strip, so a short run of runs reads as a
     # full status bar rather than a few chips stranded in an empty track.
     count = len(task_runs)
-    width = f"{100 / count:.4f}%" if count else "0%"
     segments: list[RunSliceSegment] = [
-        {
-            "kind": "run",
-            "href": f"/run_details/{run.run_idk}",
-            "width": width,
-            "min_width": "6px",
-            "height": "18px",
-            "color": run_status_color(run.status, run.progress),
-            "tooltip": _run_tooltip(run),
-        }
-        for run in task_runs
+        _run_segment(run, left=index * 100 / count, width=100 / count)
+        for index, run in enumerate(task_runs)
     ]
     # Compact strips don't render start/end labels, but RunSliceData carries them so
     # every slice payload has a uniform shape for the Reflex state var.
@@ -1788,7 +1785,7 @@ def build_run_timeline_data(
     display_end_time: dt,
     display_count: int | None = None,
 ) -> RunSliceData:
-    display_hours = max((display_end_time - display_start_time).total_seconds() / 3600, 1 / 60)
+    window = max(display_end_time - display_start_time, td(minutes=1))
     filtered_runs = sorted(all_runs, key=lambda run: run.scheduled_time)
     filtered_runs = [
         run
@@ -1798,22 +1795,24 @@ def build_run_timeline_data(
     if display_count:
         filtered_runs = filtered_runs[-display_count:]
 
+    def window_percent(moment: dt) -> float:
+        return min(max((moment - display_start_time) / window, 0), 1) * 100
+
+    # Each run is placed independently from its own times, so no run's size can push
+    # another out of the strip. Idle time is simply the uncovered background.
     segments: list[RunSliceSegment] = []
-    previous_end = display_start_time
-
-    for run in filtered_runs:
+    for run, lane, lane_count in _stack_runs(filtered_runs, window * _TIMELINE_MIN_SLOT):
         start_time, end_time = _run_bounds(run)
-        # Idle gap before the run so it lands at its real position on the window;
-        # the run's own width is its duration.
-        if start_time > previous_end:
-            segments.append(_blank_segment(previous_end, start_time, display_hours))
-        segments.append(_run_segment(run, display_hours))
-        previous_end = max(previous_end, end_time)
-
-    # Trailing idle fills to the end of the window; a run that finished ~now therefore
-    # sits at the right edge instead of being stretched across the remaining space.
-    if previous_end < display_end_time:
-        segments.append(_blank_segment(previous_end, display_end_time, display_hours))
+        left = window_percent(start_time)
+        segments.append(
+            _run_segment(
+                run,
+                left=left,
+                width=max(window_percent(end_time) - left, 0),
+                lane=lane,
+                lane_count=lane_count,
+            )
+        )
 
     return {
         "has_segments": bool(filtered_runs),
@@ -1987,20 +1986,6 @@ def _build_overview_task_card(
     }
 
 
-def _blank_segment(start_time: dt, end_time: dt, display_hours: float) -> RunSliceSegment:
-    duration_hours = max((end_time - start_time).total_seconds() / 3600, 0)
-    width = max((duration_hours / display_hours) * 100, 0.5)
-    return {
-        "kind": "gap",
-        "href": "",
-        "width": f"{width:.3f}%",
-        "min_width": "4px",
-        "height": "18px",
-        "color": "rgba(148, 163, 184, 0.18)",
-        "tooltip": [],
-    }
-
-
 def _run_bounds(run: tasks.RunItem) -> tuple[dt, dt]:
     """Effective [start, end] used to both size and position a run on the timeline."""
     start_time = run.start_time if run.start_time is not None else run.scheduled_time
@@ -2017,16 +2002,59 @@ def _run_bounds(run: tasks.RunItem) -> tuple[dt, dt]:
     return start_time, end_time
 
 
-def _run_segment(run: tasks.RunItem, display_hours: float) -> RunSliceSegment:
-    start_time, end_time = _run_bounds(run)
-    duration_hours = max((end_time - start_time).total_seconds() / 3600, 0)
-    width = max((duration_hours / display_hours) * 100, 0.5)
+def _stack_runs(
+    runs: list[tasks.RunItem],
+    min_slot: td,
+) -> list[tuple[tasks.RunItem, int, int]]:
+    """
+    Return (run, lane, lane_count) for each run, ordered by start time so that
+    later runs are drawn on top.
+
+    Runs that overlap in time (or start within min_slot of each other) are split
+    into lanes so one doesn't hide another. A run that overlaps nothing has a lane
+    count of 1 and so keeps the full height.
+    """
+    placed: list[tuple[tasks.RunItem, int, int]] = []
+    cluster: list[tuple[tasks.RunItem, int]] = []
+    lane_ends: list[dt] = []
+
+    def close_cluster() -> None:
+        placed.extend((run, lane, len(lane_ends)) for run, lane in cluster)
+        cluster.clear()
+        lane_ends.clear()
+
+    for run in sorted(runs, key=lambda run: _run_bounds(run)[0]):
+        start_time, end_time = _run_bounds(run)
+        if lane_ends and start_time >= max(lane_ends):
+            close_cluster()
+        lane = next((i for i, busy_until in enumerate(lane_ends) if busy_until <= start_time), None)
+        if lane is None:
+            if len(lane_ends) < _TIMELINE_MAX_LANES:
+                lane = len(lane_ends)
+                lane_ends.append(start_time)
+            else:
+                # Out of lanes: share the one that frees up first.
+                lane = lane_ends.index(min(lane_ends))
+        lane_ends[lane] = max(lane_ends[lane], end_time, start_time + min_slot)
+        cluster.append((run, lane))
+    close_cluster()
+    return placed
+
+
+def _run_segment(
+    run: tasks.RunItem,
+    *,
+    left: float,
+    width: float,
+    lane: int = 0,
+    lane_count: int = 1,
+) -> RunSliceSegment:
     return {
-        "kind": "run",
         "href": f"/run_details/{run.run_idk}",
+        "left": f"{left:.3f}%",
         "width": f"{width:.3f}%",
-        "min_width": "6px",
-        "height": "18px",
+        "top": f"{lane * 100 / lane_count:.3f}%",
+        "height": f"{100 / lane_count:.3f}%",
         "color": run_status_color(run.status, run.progress),
         "tooltip": _run_tooltip(run),
     }

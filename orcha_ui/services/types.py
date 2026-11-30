@@ -41,10 +41,11 @@ class RunTooltipField(TypedDict):
 
 
 class RunSliceSegment(TypedDict):
-    kind: str
+    # One run's box within a strip; positions and sizes are CSS percentages of it.
     href: str
+    left: str
     width: str
-    min_width: str
+    top: str
     height: str
     color: str
     tooltip: list[RunTooltipField]
