@@ -29,6 +29,7 @@ from orcha_ui.services.types import (
     OverviewSummary,
     RunDetailPayload,
     RunDetailQueryResult,
+    RunTooltipField,
     SchedulerSummary,
     TaskDetailPayload,
     TaskDetailQueryResult,
@@ -124,6 +125,21 @@ def _route_param(state: rx.State, name: str) -> str:
     """Read a dynamic route arg (e.g. ``[task_id]``), or "" if it is not set."""
     # Reflex adds a var to the state for each arg when the route is registered.
     return str(getattr(state, name, "") or "")
+
+
+class RunTooltipState(rx.State):
+    """The run strip tooltip that is currently loaded. Only one is open at a time."""
+
+    run_id: str = ""
+    fields: list[RunTooltipField] = []
+
+    @rx.event
+    async def load(self, run_id: str, is_open: bool):
+        if not is_open:
+            return
+        fields = await asyncio.to_thread(queries.get_run_tooltip, run_id)
+        self.run_id = run_id
+        self.fields = fields
 
 
 class OverviewState(rx.State):

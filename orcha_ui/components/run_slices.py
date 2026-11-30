@@ -2,6 +2,8 @@ from typing import Any
 
 import reflex as rx
 
+from orcha_ui.state import RunTooltipState
+
 # Very short runs are widened to this so they stay visible and clickable.
 _MIN_RUN_WIDTH = "6px"
 _TIMELINE_RADIUS = "10px"
@@ -91,37 +93,7 @@ def _render_segment(segment: Any) -> rx.Component:
             as_child=True,
         ),
         rx.hover_card.content(
-            rx.vstack(
-                rx.foreach(
-                    segment["tooltip"],
-                    lambda field: rx.box(
-                        rx.text(
-                            field["label"],
-                            size="1",
-                            color="#64748b",
-                            weight="bold",
-                            line_height="1.25",
-                            margin="0",
-                        ),
-                        rx.text(
-                            field["value"],
-                            size="1",
-                            color="#1e293b",
-                            white_space="pre-wrap",
-                            font_family="'IBM Plex Mono', monospace",
-                            line_height="1.25",
-                            word_break="break-word",
-                            margin="0",
-                        ),
-                        display="grid",
-                        grid_template_columns="5rem minmax(0, 1fr)",
-                        gap="0.5rem",
-                        width="100%",
-                    ),
-                ),
-                spacing="0",
-                width="100%",
-            ),
+            run_tooltip_body(run_id=segment["run_id"]),
             side="top",
             side_offset=7,
             background_color="white",
@@ -132,6 +104,50 @@ def _render_segment(segment: Any) -> rx.Component:
             min_width="20rem",
             max_width="26rem",
         ),
+        on_open_change=RunTooltipState.load(segment["run_id"]),
+    )
+
+
+# Memoised so that only the open tooltip subscribes to RunTooltipState. Inlined,
+# every load would re-render the whole list of strips.
+@rx.memo
+def run_tooltip_body(run_id: rx.Var[str]) -> rx.Component:
+    # Until this run's details arrive, the state still holds another run's.
+    return rx.cond(
+        RunTooltipState.run_id == run_id,
+        rx.vstack(
+            rx.foreach(RunTooltipState.fields, _render_tooltip_field),
+            spacing="0",
+            width="100%",
+        ),
+        rx.text("Loading…", size="1", color="#64748b", margin="0"),
+    )
+
+
+def _render_tooltip_field(field: Any) -> rx.Component:
+    return rx.box(
+        rx.text(
+            field["label"],
+            size="1",
+            color="#64748b",
+            weight="bold",
+            line_height="1.25",
+            margin="0",
+        ),
+        rx.text(
+            field["value"],
+            size="1",
+            color="#1e293b",
+            white_space="pre-wrap",
+            font_family="'IBM Plex Mono', monospace",
+            line_height="1.25",
+            word_break="break-word",
+            margin="0",
+        ),
+        display="grid",
+        grid_template_columns="5rem minmax(0, 1fr)",
+        gap="0.5rem",
+        width="100%",
     )
 
 

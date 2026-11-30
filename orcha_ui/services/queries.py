@@ -12,7 +12,7 @@ from typing import Any
 from orcha.core import database, scheduler, tables, tasks, thread_monitor
 from orcha.utils import kvdb
 from orcha.utils.log import LogManager
-from sqlalchemy import String, bindparam, case, func, select, true
+from sqlalchemy import String, bindparam, func, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import Row
 from orcha_ui.constants import NODE_KIND_COLORS
@@ -76,7 +76,7 @@ _THREAD_UNHEALTHY_STATES = {"errored", "stalled", "crashed"}
 # Number of runs shown in the strip on each overview task card.
 _OVERVIEW_CARD_RUNS = 10
 
-# What the run strip renderers read: a full run, or a row holding just those columns.
+# What drawing a run's box needs: a full run, or a row holding just those columns.
 RunLike = tasks.RunItem | Row[Any]
 
 
@@ -267,14 +267,8 @@ def _fetch_overview_runs(
             runs.c.task_idf,
             runs.c.run_idk,
             runs.c.scheduled_time,
-            runs.c.start_time,
-            runs.c.end_time,
-            runs.c.last_active,
             runs.c.status,
             runs.c.progress,
-            runs.c.config,
-            # The page only reads output for failed runs, and it can be large.
-            case((runs.c.status == failed, runs.c.output)).label("output"),
         )
         .where(runs.c.task_idf == ids.c.task_idk, runs.c.scheduled_time >= since)
         .order_by(runs.c.scheduled_time.desc())
@@ -660,6 +654,14 @@ def get_run_detail_payload(run_id: str | None, workspace: str | None = None) -> 
             "can_cancel": run.progress != "complete",
         },
     }
+
+
+def get_run_tooltip(run_id: str) -> list[RunTooltipField]:
+    """Hover details for one run, loaded only when its tooltip is opened."""
+    run = tasks.RunItem.get(run_id)
+    if run is None:
+        return [{"label": "Run", "value": "No longer exists"}]
+    return _run_tooltip(run)
 
 
 def cancel_run(run_id: str | None) -> str:
@@ -2043,7 +2045,7 @@ def _build_overview_task_card(
     }
 
 
-def _run_bounds(run: RunLike) -> tuple[dt, dt]:
+def _run_bounds(run: tasks.RunItem) -> tuple[dt, dt]:
     """Effective [start, end] used to both size and position a run on the timeline."""
     start_time = run.start_time if run.start_time is not None else run.scheduled_time
     if run.end_time is not None:
@@ -2113,11 +2115,11 @@ def _run_segment(
         "top": f"{lane * 100 / lane_count:.3f}%",
         "height": f"{100 / lane_count:.3f}%",
         "color": run_status_color(run.status, run.progress),
-        "tooltip": _run_tooltip(run),
+        "run_id": str(run.run_idk),
     }
 
 
-def _run_tooltip(run: RunLike) -> list[RunTooltipField]:
+def _run_tooltip(run: tasks.RunItem) -> list[RunTooltipField]:
     fields: list[RunTooltipField] = [
         {"label": "Scheduled", "value": format_dt(run.scheduled_time)},
         {"label": "Start", "value": run_start_time(run)},

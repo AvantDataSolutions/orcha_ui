@@ -1,4 +1,4 @@
-from .app_state import KvdbState, LineageState, LogsState, OverviewState, RunDetailState, TaskDetailState, ThreadsState
+from .app_state import KvdbState, LineageState, LogsState, OverviewState, RunDetailState, RunTooltipState, TaskDetailState, ThreadsState
 
 __all__ = [
     "KvdbState",
@@ -6,6 +6,7 @@ __all__ = [
     "LogsState",
     "OverviewState",
     "RunDetailState",
+    "RunTooltipState",
     "TaskDetailState",
     "ThreadsState",
 ]

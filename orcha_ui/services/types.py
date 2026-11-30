@@ -48,7 +48,7 @@ class RunSliceSegment(TypedDict):
     top: str
     height: str
     color: str
-    tooltip: list[RunTooltipField]
+    run_id: str
 
 
 class RunSliceData(TypedDict):
