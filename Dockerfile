@@ -12,7 +12,13 @@ COPY / /env/orcha_ui
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/env
 
-EXPOSE 3000
-EXPOSE 8000
+# Prod mode serves the UI and the backend from one server, so both ports must match.
+ENV REFLEX_FRONTEND_PORT=3000
+ENV REFLEX_BACKEND_PORT=3000
+# The app connects to the database on import, so workers must not be forked from
+# the parent: a restarted worker would reuse its stale connections.
+ENV REFLEX_BACKEND_START_METHOD=spawn
 
-CMD ["reflex", "run", "--backend-host", "0.0.0.0"]
+EXPOSE 3000
+
+CMD ["reflex", "run", "--env", "prod", "--backend-host", "0.0.0.0"]

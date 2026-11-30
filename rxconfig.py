@@ -32,5 +32,6 @@ config = rx.Config(
     show_built_with_reflex=False,
     react_strict_mode=False,
     vite_allowed_hosts=True,
+    plugins=[rx.plugins.RadixThemesPlugin()],
     disable_plugins=[SitemapPlugin],
 )

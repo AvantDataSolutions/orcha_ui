@@ -70,6 +70,9 @@ _THREAD_STATE_TONES = {
 
 _THREAD_UNHEALTHY_STATES = {"errored", "stalled", "crashed"}
 
+# Number of runs shown in the strip on each overview task card.
+_OVERVIEW_CARD_RUNS = 10
+
 
 def list_task_options(workspace: str | None = None) -> list[LabelValueItem]:
     all_tasks = tasks.TaskItem.get_all()
@@ -107,16 +110,16 @@ def list_run_options(task_id: str | None) -> list[LabelValueItem]:
     ]
 
 
-def list_task_tags() -> list[str]:
+def list_task_tags(all_tasks: list[tasks.TaskItem] | None = None) -> list[str]:
     tags = {"all"}
-    for task in tasks.TaskItem.get_all():
+    for task in tasks.TaskItem.get_all() if all_tasks is None else all_tasks:
         tags.update(task.task_tags)
     return sorted(tags)
 
 
-def list_workspaces() -> list[str]:
+def list_workspaces(all_tasks: list[tasks.TaskItem] | None = None) -> list[str]:
     workspaces = {"All Workspaces"}
-    for task in tasks.TaskItem.get_all():
+    for task in tasks.TaskItem.get_all() if all_tasks is None else all_tasks:
         workspaces.add(_task_workspace(task))
     return sorted(workspaces, key=lambda value: (value != "All Workspaces", value.lower()))
 
@@ -135,8 +138,8 @@ def get_overview_payload(
     now = dt.now()
 
     all_tasks = tasks.TaskItem.get_all()
-    all_tags = list_task_tags()
-    all_workspaces = list_workspaces()
+    all_tags = list_task_tags(all_tasks)
+    all_workspaces = list_workspaces(all_tasks)
 
     selected_tags = selected_tags or ["all"]
     selected_workspaces = selected_workspaces or ["All Workspaces"]
@@ -171,21 +174,23 @@ def get_overview_payload(
     task_runs: dict[str, list[tasks.RunItem]] = {}
     overview_summary = {"active": 0, "failing": 0, "error": 0, "failed_24h": 0}
     failed_window_start = now - td(hours=24)
+    runs_since = now - td(days=10)
     for task in filtered_tasks:
-        runs = tasks.RunItem.get_all(
+        # Fetch only what the page shows. Loading every run in the window, each
+        # with its output JSON, is far too slow for frequently scheduled tasks.
+        task_runs[str(task.task_idk)] = tasks.RunItem.get_all(
             task=task,
-            schedule=None,
-            since=dt.now() - td(days=10),
+            since=runs_since,
+            max_count=_OVERVIEW_CARD_RUNS,
         )
-        task_runs[str(task.task_idk)] = runs
-        for run in runs:
+        failed_runs = tasks.RunItem.get_all(
+            task=task,
+            since=runs_since,
+            status=tasks.RunStatusEnum.failed.value,
+        )
+        for run in failed_runs:
             marker = run.start_time or run.scheduled_time
-            if (
-                run.status == tasks.RunStatusEnum.failed.value
-                and marker is not None
-                and marker >= failed_window_start
-                and marker <= now
-            ):
+            if failed_window_start <= marker <= now:
                 overview_summary["failed_24h"] += 1
 
     scheduler_summary = _build_scheduler_summary()
@@ -1945,7 +1950,7 @@ def _build_overview_task_card(
     all_runs: list[tasks.RunItem],
 ) -> OverviewTaskCard:
     all_runs = sorted(all_runs, key=lambda run: run.scheduled_time)
-    recent_runs = all_runs[-10:]
+    recent_runs = all_runs[-_OVERVIEW_CARD_RUNS:]
 
     # Card highlight rules:
     #   red   -> task is in "error" status OR the most recent run failed

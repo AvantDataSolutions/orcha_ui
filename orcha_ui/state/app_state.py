@@ -1,5 +1,13 @@
+"""Page states.
+
+Reflex runs sync event handlers on the event loop, so anything that touches the
+database is called through ``asyncio.to_thread`` from an async handler. State is
+read before the call and applied after it, back on the loop.
+"""
+
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime as dt, timedelta as td
 
 import reflex as rx
@@ -113,14 +121,9 @@ def _result_toast(ok: bool, message: str):
 
 
 def _route_param(state: rx.State, name: str) -> str:
-    try:
-        params = getattr(getattr(state.router, "page", None), "params", {}) or {}
-    except Exception:
-        return ""
-    value = params.get(name, "")
-    if isinstance(value, list):
-        return str(value[0]) if value else ""
-    return str(value or "")
+    """Read a dynamic route arg (e.g. ``[task_id]``), or "" if it is not set."""
+    # Reflex adds a var to the state for each arg when the route is registered.
+    return str(getattr(state, name, "") or "")
 
 
 class OverviewState(rx.State):
@@ -168,41 +171,45 @@ class OverviewState(rx.State):
             for workspace in payload["available_workspaces"]
         ]
 
-    def _load_payload(self) -> None:
-        payload = queries.get_overview_payload(
-            selected_tags=self.selected_tags,
-            selected_workspaces=self.selected_workspaces,
+    async def _load_payload(self) -> None:
+        payload = await asyncio.to_thread(
+            queries.get_overview_payload,
+            selected_tags=list(self.selected_tags),
+            selected_workspaces=list(self.selected_workspaces),
             show_disabled=self.show_disabled,
             failures_only=self.failures_only,
         )
         self._apply_payload(payload)
 
-    def _reload(self):
+    async def _reload(self):
         # Flush `is_loading` to the client (yield) so the spinner renders before the
-        # blocking query runs, then clear it once the fresh payload is applied.
+        # query runs, then clear it once the fresh payload is applied.
         self.is_loading = True
         yield
         try:
-            self._load_payload()
+            await self._load_payload()
         finally:
             self.is_loading = False
 
     @rx.event
-    def load(self):
-        yield from self._reload()
+    async def load(self):
+        async for _ in self._reload():
+            yield
 
     @rx.event
-    def toggle_show_disabled(self, checked: bool):
+    async def toggle_show_disabled(self, checked: bool):
         self.show_disabled = bool(checked)
-        yield from self._reload()
+        async for _ in self._reload():
+            yield
 
     @rx.event
-    def toggle_failures_only(self, checked: bool):
+    async def toggle_failures_only(self, checked: bool):
         self.failures_only = bool(checked)
-        yield from self._reload()
+        async for _ in self._reload():
+            yield
 
     @rx.event
-    def toggle_tag(self, tag: str) -> None:
+    async def toggle_tag(self, tag: str):
         if tag == "all":
             self.selected_tags = ["all"]
         else:
@@ -212,10 +219,11 @@ class OverviewState(rx.State):
             else:
                 current.add(tag)
             self.selected_tags = sorted(current) if current else ["all"]
-        yield from self._reload()
+        async for _ in self._reload():
+            yield
 
     @rx.event
-    def toggle_workspace(self, workspace: str):
+    async def toggle_workspace(self, workspace: str):
         if workspace == "All Workspaces":
             self.selected_workspaces = ["All Workspaces"]
         else:
@@ -225,11 +233,13 @@ class OverviewState(rx.State):
             else:
                 current.add(workspace)
             self.selected_workspaces = sorted(current) if current else ["All Workspaces"]
-        yield from self._reload()
+        async for _ in self._reload():
+            yield
 
     @rx.event
-    def refresh(self):
-        yield from self._reload()
+    async def refresh(self):
+        async for _ in self._reload():
+            yield
         yield rx.toast.info("Overview refreshed")
 
 
@@ -291,20 +301,20 @@ class TaskDetailState(rx.State):
             self.selected_schedule_label = ""
             self.manual_config_text = "{}"
 
-    def _load_task(self, task_id: str | None, workspace: str | None = None) -> None:
-        payload = queries.get_task_detail_payload(task_id, workspace)
+    async def _load_task(self, task_id: str | None, workspace: str | None = None) -> None:
+        payload = await asyncio.to_thread(queries.get_task_detail_payload, task_id, workspace)
         self._apply_payload(payload)
 
     @rx.event
-    def load_from_route(self) -> None:
+    async def load_from_route(self) -> None:
         self.status_message = "Ready."
         self.status_tone = "blue"
-        self._load_task(_route_param(self, "task_id"), self.selected_workspace)
+        await self._load_task(_route_param(self, "task_id"), self.selected_workspace)
 
     @rx.event
-    def select_workspace(self, workspace: str) -> rx.event.EventSpec:
+    async def select_workspace(self, workspace: str) -> rx.event.EventSpec:
         self.selected_workspace = workspace if workspace in self.workspace_picker_items else "All"
-        task_options = queries.list_task_options(self.selected_workspace)
+        task_options = await asyncio.to_thread(queries.list_task_options, self.selected_workspace)
         task_items, task_lookup, _task_reverse, selected_task_label = _build_picker(
             task_options,
             str(self.task["task_id"]),
@@ -313,16 +323,16 @@ class TaskDetailState(rx.State):
         self.task_picker_lookup = task_lookup
         self.selected_task_label = selected_task_label
         task_id = task_lookup.get(selected_task_label, "")
-        self._load_task(task_id, self.selected_workspace)
+        await self._load_task(task_id, self.selected_workspace)
         return rx.redirect(f"/task_details/{task_id}" if task_id else "/task_details")
 
     @rx.event
-    def select_task_label(self, label: str) -> rx.event.EventSpec:
+    async def select_task_label(self, label: str) -> rx.event.EventSpec:
         task_id = self.task_picker_lookup.get(label, "")
         self.selected_task_label = label
         self.status_message = "Ready."
         self.status_tone = "blue"
-        self._load_task(task_id, self.selected_workspace)
+        await self._load_task(task_id, self.selected_workspace)
         if task_id:
             return rx.redirect(f"/task_details/{task_id}")
         return rx.redirect("/task_details")
@@ -337,12 +347,12 @@ class TaskDetailState(rx.State):
         self.manual_config_text = value
 
     @rx.event
-    def toggle_task(self):
+    async def toggle_task(self):
         task_id = str(self.task["task_id"])
         if not task_id:
             return rx.toast.error("Task not found")
-        message = queries.toggle_task_status(task_id)
-        self._load_task(task_id, self.selected_workspace)
+        message = await asyncio.to_thread(queries.toggle_task_status, task_id)
+        await self._load_task(task_id, self.selected_workspace)
         return rx.toast.success(message)
 
     @rx.event
@@ -354,19 +364,21 @@ class TaskDetailState(rx.State):
         self.show_cancel_modal = False
 
     @rx.event
-    def confirm_cancel_unstarted(self):
+    async def confirm_cancel_unstarted(self):
         task_id = str(self.task["task_id"])
         self.show_cancel_modal = False
-        message = queries.cancel_unstarted_runs(task_id)
-        self._load_task(task_id, self.selected_workspace)
+        message = await asyncio.to_thread(queries.cancel_unstarted_runs, task_id)
+        await self._load_task(task_id, self.selected_workspace)
         return rx.toast.success(message)
 
     @rx.event
-    def create_manual_run(self):
+    async def create_manual_run(self):
         task_id = str(self.task["task_id"])
         schedule_id = self.schedule_picker_lookup.get(self.selected_schedule_label, "")
-        message, _run_id = queries.create_manual_run(task_id, schedule_id, self.manual_config_text)
-        self._load_task(task_id, self.selected_workspace)
+        message, _run_id = await asyncio.to_thread(
+            queries.create_manual_run, task_id, schedule_id, self.manual_config_text
+        )
+        await self._load_task(task_id, self.selected_workspace)
         return _result_toast("created" in message.lower(), message)
 
     @rx.event
@@ -378,14 +390,14 @@ class TaskDetailState(rx.State):
         self.show_delete_modal = False
 
     @rx.event
-    def confirm_delete_task(self):
+    async def confirm_delete_task(self):
         task_id = str(self.task["task_id"])
         self.show_delete_modal = False
-        deleted, message = queries.delete_task(task_id)
+        deleted, message = await asyncio.to_thread(queries.delete_task, task_id)
         if deleted:
-            self._apply_payload(queries.get_task_detail_payload(None, self.selected_workspace))
+            await self._load_task(None, self.selected_workspace)
             return [rx.toast.success(message), rx.redirect("/overview")]
-        self._load_task(task_id, self.selected_workspace)
+        await self._load_task(task_id, self.selected_workspace)
         return rx.toast.error(message)
 
 
@@ -430,19 +442,20 @@ class RunDetailState(rx.State):
         self.run = payload["run"] or _empty_run_detail_payload()
         self.show_full_output = False
 
-    def _load_run(self, run_id: str | None, workspace: str | None = None) -> None:
-        self._apply_payload(queries.get_run_detail_payload(run_id, workspace))
+    async def _load_run(self, run_id: str | None, workspace: str | None = None) -> None:
+        payload = await asyncio.to_thread(queries.get_run_detail_payload, run_id, workspace)
+        self._apply_payload(payload)
 
     @rx.event
-    def load_from_route(self) -> None:
+    async def load_from_route(self) -> None:
         self.status_message = "Ready."
         self.status_tone = "blue"
-        self._load_run(_route_param(self, "run_id"), self.selected_workspace)
+        await self._load_run(_route_param(self, "run_id"), self.selected_workspace)
 
     @rx.event
-    def select_workspace(self, workspace: str) -> rx.event.EventSpec:
+    async def select_workspace(self, workspace: str) -> rx.event.EventSpec:
         self.selected_workspace = workspace if workspace in self.workspace_picker_items else "All"
-        task_options = queries.list_task_options(self.selected_workspace)
+        task_options = await asyncio.to_thread(queries.list_task_options, self.selected_workspace)
         task_items, task_lookup, _task_reverse, selected_task_label = _build_picker(
             task_options,
             str(self.run["task_id"]),
@@ -451,7 +464,7 @@ class RunDetailState(rx.State):
         self.task_picker_lookup = task_lookup
         self.selected_task_label = selected_task_label
         task_id = task_lookup.get(selected_task_label, "")
-        run_options = queries.list_run_options(task_id)
+        run_options = await asyncio.to_thread(queries.list_run_options, task_id)
         if not run_options:
             self.run_picker_items = []
             self.run_picker_lookup = {}
@@ -460,16 +473,16 @@ class RunDetailState(rx.State):
             self.run = _empty_run_detail_payload()
             return rx.redirect("/run_details")
         next_run_id = run_options[0]["value"]
-        self._load_run(next_run_id, self.selected_workspace)
+        await self._load_run(next_run_id, self.selected_workspace)
         return rx.redirect(f"/run_details/{next_run_id}")
 
     @rx.event
-    def select_task_label(self, label: str) -> rx.event.EventSpec:
+    async def select_task_label(self, label: str) -> rx.event.EventSpec:
         task_id = self.task_picker_lookup.get(label, "")
         self.selected_task_label = label
         self.status_message = "Ready."
         self.status_tone = "blue"
-        run_options = queries.list_run_options(task_id)
+        run_options = await asyncio.to_thread(queries.list_run_options, task_id)
         if not run_options:
             self.run_picker_items = []
             self.run_picker_lookup = {}
@@ -478,24 +491,24 @@ class RunDetailState(rx.State):
             self.run = _empty_run_detail_payload()
             return rx.redirect("/run_details")
         next_run_id = run_options[0]["value"]
-        self._load_run(next_run_id, self.selected_workspace)
+        await self._load_run(next_run_id, self.selected_workspace)
         return rx.redirect(f"/run_details/{next_run_id}")
 
     @rx.event
-    def select_run_label(self, label: str) -> rx.event.EventSpec:
+    async def select_run_label(self, label: str) -> rx.event.EventSpec:
         run_id = self.run_picker_lookup.get(label, "")
         self.selected_run_label = label
         self.status_message = "Ready."
         self.status_tone = "blue"
         if run_id:
-            self._load_run(run_id, self.selected_workspace)
+            await self._load_run(run_id, self.selected_workspace)
             return rx.redirect(f"/run_details/{run_id}")
         return rx.redirect("/run_details")
 
     @rx.event
-    def refresh(self):
+    async def refresh(self):
         run_id = str(self.run["run_id"])
-        self._load_run(run_id, self.selected_workspace)
+        await self._load_run(run_id, self.selected_workspace)
         return rx.toast.info("Run refreshed")
 
     @rx.event
@@ -511,11 +524,11 @@ class RunDetailState(rx.State):
         self.show_cancel_modal = False
 
     @rx.event
-    def confirm_cancel_run(self):
+    async def confirm_cancel_run(self):
         run_id = str(self.run["run_id"])
         self.show_cancel_modal = False
-        message = queries.cancel_run(run_id)
-        self._load_run(run_id)
+        message = await asyncio.to_thread(queries.cancel_run, run_id)
+        await self._load_run(run_id)
         return rx.toast.success(message)
 
 
@@ -547,23 +560,24 @@ class LogsState(rx.State):
         self.last_refreshed = payload["last_refreshed"]
         self.refresh_disabled = payload["refresh_disabled"]
 
-    def _load_payload(self) -> None:
-        payload = queries.get_logs_payload(
+    async def _load_payload(self) -> None:
+        payload = await asyncio.to_thread(
+            queries.get_logs_payload,
             start_time_text=self.start_time_text,
             end_time_text=self.end_time_text,
-            selected_sources=self.selected_sources,
+            selected_sources=list(self.selected_sources),
             limit=max(_parse_int(self.limit_text, 100), 1),
         )
         self._apply_payload(payload)
 
     @rx.event
-    def load(self) -> None:
+    async def load(self) -> None:
         now_text = to_datetime_local(dt.now())
         if not self.end_time_text:
             self.end_time_text = now_text
         if not self.start_time_text:
             self.start_time_text = now_text
-        self._load_payload()
+        await self._load_payload()
 
     @rx.event
     def set_start_time_text(self, value: str) -> None:
@@ -578,7 +592,7 @@ class LogsState(rx.State):
         self.limit_text = value
 
     @rx.event
-    def toggle_source(self, source: str) -> None:
+    async def toggle_source(self, source: str) -> None:
         if source == "All Sources":
             self.selected_sources = ["All Sources"]
         else:
@@ -588,17 +602,17 @@ class LogsState(rx.State):
             else:
                 current.add(source)
             self.selected_sources = sorted(current) if current else ["All Sources"]
-        self._load_payload()
+        await self._load_payload()
 
     @rx.event
-    def refresh(self):
-        self._load_payload()
+    async def refresh(self):
+        await self._load_payload()
         return rx.toast.info("Logs refreshed")
 
     @rx.event
-    def set_now(self) -> None:
+    async def set_now(self) -> None:
         self.end_time_text = to_datetime_local(dt.now())
-        self._load_payload()
+        await self._load_payload()
 
 
 class KvdbState(rx.State):
@@ -642,14 +656,18 @@ class KvdbState(rx.State):
             expiry = result["expiry_minutes"]
             self.expiry_minutes_text = "" if expiry in (None, "") else str(expiry)
 
-    @rx.event
-    def load(self) -> None:
-        payload = queries.get_kv_listing_payload(
+    async def _load_listing(self) -> None:
+        payload = await asyncio.to_thread(
+            queries.get_kv_listing_payload,
             search_text=self.search_text,
             limit=max(_parse_int(self.limit_text, 100), 1),
             include_expired=self.include_expired,
         )
         self._apply_listing(payload)
+
+    @rx.event
+    async def load(self) -> None:
+        await self._load_listing()
 
     @rx.event
     def set_search_text(self, value: str) -> None:
@@ -660,9 +678,9 @@ class KvdbState(rx.State):
         self.limit_text = value
 
     @rx.event
-    def toggle_include_expired(self, checked: bool) -> None:
+    async def toggle_include_expired(self, checked: bool) -> None:
         self.include_expired = bool(checked)
-        self.load()
+        await self._load_listing()
 
     @rx.event
     def select_key(self, value: str) -> None:
@@ -690,14 +708,15 @@ class KvdbState(rx.State):
         self.encryption_key = value
 
     @rx.event
-    def load_entry(self):
-        result = queries.load_kv_entry(self.key_input, self.encryption_key)
+    async def load_entry(self):
+        result = await asyncio.to_thread(queries.load_kv_entry, self.key_input, self.encryption_key)
         self._apply_entry_result(result)
         return _result_toast(result["ok"], result["status_message"])
 
     @rx.event
-    def save_entry(self):
-        result = queries.save_kv_entry(
+    async def save_entry(self):
+        result = await asyncio.to_thread(
+            queries.save_kv_entry,
             key=self.key_input,
             value_text=self.value_text,
             value_mode=self.value_mode,
@@ -705,16 +724,16 @@ class KvdbState(rx.State):
             encryption_key=self.encryption_key,
         )
         self._apply_entry_result(result)
-        self.load()
+        await self._load_listing()
         return _result_toast(result["ok"], result["status_message"])
 
     @rx.event
-    def delete_entry(self):
-        result = queries.delete_kv_entry(self.key_input)
+    async def delete_entry(self):
+        result = await asyncio.to_thread(queries.delete_kv_entry, self.key_input)
         self._apply_entry_result(result)
         if result["ok"]:
             self.value_text = ""
-        self.load()
+        await self._load_listing()
         return _result_toast(result["ok"], result["status_message"])
 
 
@@ -742,13 +761,16 @@ class ThreadsState(rx.State):
         self.last_refreshed = payload["last_refreshed"]
         self.has_data = payload["has_data"]
 
-    @rx.event
-    def load(self) -> None:
-        self._apply_payload(queries.get_threads_payload())
+    async def _load_payload(self) -> None:
+        self._apply_payload(await asyncio.to_thread(queries.get_threads_payload))
 
     @rx.event
-    def refresh(self):
-        self._apply_payload(queries.get_threads_payload())
+    async def load(self) -> None:
+        await self._load_payload()
+
+    @rx.event
+    async def refresh(self):
+        await self._load_payload()
         return rx.toast.info("Thread health refreshed")
 
 
@@ -819,38 +841,36 @@ class LineageState(rx.State):
             self.focused_task = ""
         self._restyle()
 
-    def _load_payload(self) -> None:
-        self._apply_payload(queries.get_lineage_payload(self.selected_task_ids))
+    async def _load_payload(self, *, everything: bool = False) -> None:
+        selected = None if everything else list(self.selected_task_ids)
+        self._apply_payload(await asyncio.to_thread(queries.get_lineage_payload, selected))
 
     @rx.event
-    def load(self) -> None:
-        if not self.selected_task_ids:
-            self._apply_payload(queries.get_lineage_payload(None))
-            return
-        self._load_payload()
+    async def load(self) -> None:
+        await self._load_payload(everything=not self.selected_task_ids)
 
     @rx.event
-    def toggle_task(self, task_id: str) -> None:
+    async def toggle_task(self, task_id: str) -> None:
         current = list(self.selected_task_ids)
         if task_id in current:
             current = [value for value in current if value != task_id]
         else:
             current.append(task_id)
         self.selected_task_ids = current
-        self._load_payload()
+        await self._load_payload()
 
     @rx.event
-    def select_all(self) -> None:
+    async def select_all(self) -> None:
         self.selected_task_ids = [item["value"] for item in self.task_filters]
-        self._load_payload()
+        await self._load_payload()
 
     @rx.event
-    def clear_all(self) -> None:
+    async def clear_all(self) -> None:
         self.selected_task_ids = []
-        self._load_payload()
+        await self._load_payload()
 
     @rx.event
-    def select_workspace(self, workspace: str) -> None:
+    async def select_workspace(self, workspace: str) -> None:
         # Narrow the diagram to a single workspace — the quickest way to cut the
         # clutter when many tasks are selected at once.
         self.selected_task_ids = [
@@ -858,7 +878,7 @@ class LineageState(rx.State):
             for task_id, task_workspace in self.task_workspaces.items()
             if task_workspace == workspace
         ]
-        self._load_payload()
+        await self._load_payload()
 
     @rx.event
     def hover_task(self, task_id: str) -> None:
