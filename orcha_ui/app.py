@@ -26,6 +26,9 @@ initialise_orcha()
 
 
 app = rx.App(
+    # Dark mode is disabled (see default_color_mode in rxconfig.py). Production
+    # builds prefer a mode already saved in the browser, so overwrite it.
+    head_components=[rx.el.script("localStorage.setItem('theme', 'light')")],
     stylesheets=[
         "https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css",
         "https://cdn.jsdelivr.net/npm/@xyflow/react@12.8.6/dist/style.css",

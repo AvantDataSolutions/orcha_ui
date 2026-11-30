@@ -32,6 +32,9 @@ config = rx.Config(
     show_built_with_reflex=False,
     react_strict_mode=False,
     vite_allowed_hosts=True,
+    # The UI is light-only: its backgrounds and text colours are hardcoded, so
+    # Radix components following an OS dark preference become unreadable.
+    default_color_mode="light",
     plugins=[rx.plugins.RadixThemesPlugin()],
     disable_plugins=[SitemapPlugin],
 )
