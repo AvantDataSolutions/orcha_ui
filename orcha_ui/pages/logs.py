@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import reflex as rx
 
-from orcha_ui.components.common import empty_state, filter_chip, metric, section_card, tone_badge
+from orcha_ui.components.common import (
+    empty_state,
+    filter_chip,
+    metric,
+    section_card,
+    tone_badge,
+)
 from orcha_ui.components.layout import app_shell
 from orcha_ui.state import LogsState
 

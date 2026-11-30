@@ -3,7 +3,6 @@ from __future__ import annotations
 from threading import Lock
 
 from orcha.core import initialise
-
 from orcha_ui.services.config import settings
 
 _init_lock = Lock()

@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import reflex as rx
 
-from orcha_ui.components.common import empty_state, filter_chip, legend_chip, section_card
+from orcha_ui.components.common import (
+    empty_state,
+    filter_chip,
+    legend_chip,
+    section_card,
+)
 from orcha_ui.components.layout import app_shell
 from orcha_ui.components.react_flow import background, controls, mini_map, react_flow
 from orcha_ui.services.queries import LINEAGE_NODE_LEGEND

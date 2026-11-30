@@ -9,12 +9,13 @@ from datetime import datetime as dt
 from datetime import timedelta as td
 from typing import Any
 
-from orcha.core import database, scheduler, tables, tasks, thread_monitor
-from orcha.utils import kvdb
-from orcha.utils.log import LogManager
 from sqlalchemy import String, bindparam, func, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import Row
+
+from orcha.core import database, scheduler, tables, tasks, thread_monitor
+from orcha.utils import kvdb
+from orcha.utils.log import LogManager
 from orcha_ui.constants import NODE_KIND_COLORS
 from orcha_ui.services.formatting import (
     format_dt,

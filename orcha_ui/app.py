@@ -2,10 +2,25 @@ from __future__ import annotations
 
 import reflex as rx
 
-from orcha_ui.pages import kvdb_page, lineage_page, logs_page, overview_page, run_details_page, task_details_page, threads_page
+from orcha_ui.pages import (
+    kvdb_page,
+    lineage_page,
+    logs_page,
+    overview_page,
+    run_details_page,
+    task_details_page,
+    threads_page,
+)
 from orcha_ui.services.bootstrap import initialise_orcha
-from orcha_ui.state import KvdbState, LineageState, LogsState, OverviewState, RunDetailState, TaskDetailState, ThreadsState
-
+from orcha_ui.state import (
+    KvdbState,
+    LineageState,
+    LogsState,
+    OverviewState,
+    RunDetailState,
+    TaskDetailState,
+    ThreadsState,
+)
 
 initialise_orcha()
 
