@@ -60,6 +60,8 @@ from orcha_ui.services.types import (
 # An instance whose health snapshot hasn't been updated within this window is
 # treated as offline (the supervisor persists every ~10s by default).
 _THREAD_INSTANCE_ONLINE_WINDOW = td(seconds=60)
+# An instance which has been silent for this long can be deleted from the page.
+_THREAD_INSTANCE_DELETABLE_AFTER = td(minutes=10)
 
 # State -> badge tone for the threads page.
 _THREAD_STATE_TONES = {
@@ -1926,6 +1928,7 @@ def get_threads_payload() -> ThreadsQueryResult:
             {
                 "instance_id": instance_id,
                 "online": online,
+                "deletable": updated_at is not None and updated_at < (now - _THREAD_INSTANCE_DELETABLE_AFTER),
                 "status_label": status_label,
                 "status_tone": status_tone,
                 "updated": f"{seconds_only(now - updated_at)} ago" if updated_at else "N/A",
@@ -1946,6 +1949,16 @@ def get_threads_payload() -> ThreadsQueryResult:
         "last_refreshed": seconds_only(now),
         "has_data": bool(snapshot),
     }
+
+
+def delete_thread_instance(instance_id: str) -> tuple[bool, str]:
+    try:
+        deleted = thread_monitor.delete_instance_health(instance_id, _THREAD_INSTANCE_DELETABLE_AFTER)
+    except Exception as exc:
+        return False, f"Delete failed: {exc}"
+    if not deleted:
+        return False, f"Nothing deleted: {instance_id} has reported recently or is already gone"
+    return True, f"Deleted {instance_id}"
 
 
 def _build_thread_row(row: dict[str, Any], *, online: bool) -> ThreadRow:

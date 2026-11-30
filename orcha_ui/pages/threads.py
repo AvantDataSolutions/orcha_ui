@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import reflex as rx
 
-from orcha_ui.components.common import empty_state, metric, section_card, tone_badge
+from orcha_ui.components.common import (
+    empty_state,
+    metric,
+    overlay_panel,
+    section_card,
+    tone_badge,
+)
 from orcha_ui.components.layout import app_shell
 from orcha_ui.state import ThreadsState
 
@@ -69,12 +75,48 @@ def _instance_group(instance: dict) -> rx.Component:
             f"Updated {instance['updated']} · {instance['total']} threads",
             f"Last seen {instance['updated']} · process may be down",
         ),
-        actions=tone_badge(instance["status_label"], instance["status_tone"]),
+        actions=rx.hstack(
+            tone_badge(instance["status_label"], instance["status_tone"]),
+            rx.cond(
+                instance["deletable"],
+                rx.button(
+                    "Delete",
+                    on_click=ThreadsState.ask_delete_instance(instance["instance_id"]),
+                    variant="soft",
+                    color_scheme="red",
+                    size="1",
+                ),
+            ),
+            spacing="2",
+            align="center",
+        ),
     )
 
 
 def threads_page() -> rx.Component:
     content = rx.vstack(
+        overlay_panel(
+            is_open=ThreadsState.show_delete_modal,
+            title="Delete Instance",
+            body=rx.vstack(
+                rx.text(
+                    f"Remove the thread health records for '{ThreadsState.delete_instance_id}'?",
+                    color="#475569",
+                ),
+                rx.text(
+                    "If this process does still exist, it will be recreated when it restarts, "
+                    "or sooner if it was only unable to report.",
+                    color="#64748b",
+                    size="2",
+                ),
+                spacing="2",
+                align_items="start",
+            ),
+            confirm_label="Delete",
+            confirm_color="red",
+            on_confirm=ThreadsState.confirm_delete_instance,
+            on_cancel=ThreadsState.close_delete_instance,
+        ),
         _summary_card(),
         rx.cond(
             ThreadsState.has_instances,

@@ -195,6 +195,7 @@ class ThreadRow(TypedDict):
 class ThreadInstanceGroup(TypedDict):
     instance_id: str
     online: bool
+    deletable: bool
     status_label: str
     status_tone: str
     updated: str

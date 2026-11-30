@@ -761,6 +761,8 @@ class ThreadsState(rx.State):
     instance_count: int = 0
     last_refreshed: str = ""
     has_data: bool = False
+    show_delete_modal: bool = False
+    delete_instance_id: str = ""
 
     @rx.var
     def has_instances(self) -> bool:
@@ -789,6 +791,22 @@ class ThreadsState(rx.State):
     async def refresh(self):
         await self._load_payload()
         return rx.toast.info("Thread health refreshed")
+
+    @rx.event
+    def ask_delete_instance(self, instance_id: str) -> None:
+        self.delete_instance_id = instance_id
+        self.show_delete_modal = True
+
+    @rx.event
+    def close_delete_instance(self) -> None:
+        self.show_delete_modal = False
+
+    @rx.event
+    async def confirm_delete_instance(self):
+        self.show_delete_modal = False
+        deleted, message = await asyncio.to_thread(queries.delete_thread_instance, self.delete_instance_id)
+        await self._load_payload()
+        return _result_toast(deleted, message)
 
 
 class LineageState(rx.State):
