@@ -241,6 +241,20 @@ def task_details_page() -> rx.Component:
                 ),
             ),
             section_card(
+                rx.cond(
+                    TaskDetailState.task["schedule_cards"],
+                    rx.vstack(
+                        rx.foreach(TaskDetailState.task["schedule_cards"], _schedule_card),
+                        spacing="2",
+                        align_items="stretch",
+                        width="100%",
+                    ),
+                    empty_state("No Schedules", "This task only supports manual or trigger-based runs."),
+                ),
+                title="Schedules",
+                subtitle="Configured schedules and trigger dependencies for the selected task.",
+            ),
+            section_card(
                 timeline_strip(TaskDetailState.timeline["strip"]),
                 title="Recent Runs",
                 subtitle=TaskDetailState.timeline["description"],
@@ -280,20 +294,6 @@ def task_details_page() -> rx.Component:
                 ),
                 title="Manual Run",
                 subtitle="Review or override the schedule config before creating a manual run.",
-            ),
-            section_card(
-                rx.cond(
-                    TaskDetailState.task["schedule_cards"],
-                    rx.vstack(
-                        rx.foreach(TaskDetailState.task["schedule_cards"], _schedule_card),
-                        spacing="2",
-                        align_items="stretch",
-                        width="100%",
-                    ),
-                    empty_state("No Schedules", "This task only supports manual or trigger-based runs."),
-                ),
-                title="Schedules",
-                subtitle="Configured schedules and trigger dependencies for the selected task.",
             ),
             section_card(
                 rx.box(
