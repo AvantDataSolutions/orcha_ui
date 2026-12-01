@@ -78,3 +78,14 @@ NODE_KIND_COLORS = {
     "sink": "#14b8a6",
     "mid": "#334155",
 }
+# Windows the Recent Runs navigator on the task page offers: label -> (hours, how
+# the card's subtitle names it).
+TASK_TIMELINE_WINDOWS: dict[str, tuple[int, str]] = {
+    "2h": (2, "2 hours"),
+    "6h": (6, "6 hours"),
+    "12h": (12, "12 hours"),
+    "1d": (24, "day"),
+    "2d": (48, "2 days"),
+    "7d": (168, "7 days"),
+}
+TASK_TIMELINE_DEFAULT_WINDOW = "2d"

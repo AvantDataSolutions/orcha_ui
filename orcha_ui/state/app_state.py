@@ -13,6 +13,7 @@ from datetime import timedelta as td
 
 import reflex as rx
 
+from orcha_ui.constants import TASK_TIMELINE_DEFAULT_WINDOW, TASK_TIMELINE_WINDOWS
 from orcha_ui.services import queries
 from orcha_ui.services.formatting import to_datetime_local
 from orcha_ui.services.types import (
@@ -34,6 +35,7 @@ from orcha_ui.services.types import (
     SchedulerSummary,
     TaskDetailPayload,
     TaskDetailQueryResult,
+    TaskRunTimeline,
     ThreadInstanceGroup,
     ThreadsQueryResult,
     ToggleFilter,
@@ -56,14 +58,21 @@ def _empty_task_detail_payload() -> TaskDetailPayload:
         "schedule_options": [],
         "default_schedule_value": "",
         "manual_config_text": "{}",
-        "recent_runs_timeline": {
+        "run_history_rows": [],
+    }
+
+
+def _empty_task_run_timeline() -> TaskRunTimeline:
+    return {
+        "strip": {
             "has_segments": False,
             "segments": [],
-            "empty_text": "No recent runs to display",
+            "empty_text": "No runs in this window",
             "start_label": "",
             "end_label": "",
         },
-        "run_history_rows": [],
+        "description": "",
+        "limit_note": "",
     }
 
 
@@ -277,10 +286,18 @@ class TaskDetailState(rx.State):
     status_tone: str = "blue"
     show_delete_modal: bool = False
     show_cancel_modal: bool = False
+    timeline_window: str = TASK_TIMELINE_DEFAULT_WINDOW
+    # When the Recent Runs window ends, as an ISO timestamp; empty while it ends now.
+    timeline_end: str = ""
+    timeline: TaskRunTimeline = _empty_task_run_timeline()
 
     @rx.var
     def has_task(self) -> bool:
         return self.exists
+
+    @rx.var
+    def timeline_is_live(self) -> bool:
+        return not self.timeline_end
 
     def _apply_payload(self, payload: TaskDetailQueryResult) -> None:
         self.workspace_picker_items = payload["workspace_options"]
@@ -319,8 +336,41 @@ class TaskDetailState(rx.State):
             self.manual_config_text = "{}"
 
     async def _load_task(self, task_id: str | None, workspace: str | None = None) -> None:
+        previous_task_id = self.task["task_id"]
         payload = await asyncio.to_thread(queries.get_task_detail_payload, task_id, workspace)
         self._apply_payload(payload)
+        if self.task["task_id"] != previous_task_id:
+            # A different task starts at its latest runs, in the window already picked.
+            self.timeline_end = ""
+        await self._load_timeline()
+
+    async def _load_timeline(self) -> None:
+        self.timeline = await asyncio.to_thread(
+            queries.get_task_run_timeline,
+            str(self.task["task_id"]),
+            self.timeline_window,
+            dt.fromisoformat(self.timeline_end) if self.timeline_end else None,
+        )
+
+    @rx.event
+    async def set_timeline_window(self, window: str | list[str]) -> None:
+        # The segmented control is single-select, so it always sends a string.
+        if not isinstance(window, str) or window not in TASK_TIMELINE_WINDOWS:
+            return
+        self.timeline_window = window
+        await self._load_timeline()
+
+    @rx.event
+    async def shift_timeline(self, steps: int) -> None:
+        window_end = dt.fromisoformat(self.timeline_end) if self.timeline_end else None
+        new_end = queries.shift_timeline_end(self.timeline_window, window_end, steps, dt.now())
+        self.timeline_end = new_end.isoformat() if new_end else ""
+        await self._load_timeline()
+
+    @rx.event
+    async def show_latest_timeline(self) -> None:
+        self.timeline_end = ""
+        await self._load_timeline()
 
     @rx.event
     async def load_from_route(self) -> None:

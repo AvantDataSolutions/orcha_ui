@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import reflex as rx
 
 from orcha_ui.components.common import (
@@ -13,6 +15,7 @@ from orcha_ui.components.common import (
 )
 from orcha_ui.components.layout import app_shell
 from orcha_ui.components.run_slices import timeline_strip
+from orcha_ui.constants import TASK_TIMELINE_WINDOWS
 from orcha_ui.state import TaskDetailState
 
 
@@ -92,6 +95,62 @@ def _schedule_card(card: dict) -> rx.Component:
         background_color="#f8fafc",
         min_width="0",
         width="100%",
+    )
+
+
+def _timeline_step_button(
+    icon: str,
+    hint: str,
+    on_click: Any,
+    disabled: bool | rx.Var[bool] = False,
+) -> rx.Component:
+    return rx.tooltip(
+        rx.icon_button(
+            rx.icon(icon, size=16),
+            on_click=on_click,
+            disabled=disabled,
+            size="1",
+            variant="soft",
+            color_scheme="gray",
+            cursor="pointer",
+            aria_label=hint,
+        ),
+        content=hint,
+    )
+
+
+def _timeline_navigator() -> rx.Component:
+    return rx.flex(
+        rx.cond(
+            TaskDetailState.timeline["limit_note"],
+            rx.tooltip(
+                rx.box(tone_badge(TaskDetailState.timeline["limit_note"], "amber")),
+                content="Only the newest runs in this window are drawn. Pick a shorter window to see the rest.",
+            ),
+        ),
+        _timeline_step_button("chevron_left", "Earlier window", TaskDetailState.shift_timeline(-1)),
+        rx.segmented_control.root(
+            *[rx.segmented_control.item(window, value=window) for window in TASK_TIMELINE_WINDOWS],
+            value=TaskDetailState.timeline_window,
+            on_change=TaskDetailState.set_timeline_window,
+            size="1",
+        ),
+        _timeline_step_button(
+            "chevron_right",
+            "Later window",
+            TaskDetailState.shift_timeline(1),
+            disabled=TaskDetailState.timeline_is_live,
+        ),
+        _timeline_step_button(
+            "chevrons_right",
+            "Jump to now",
+            TaskDetailState.show_latest_timeline,
+            disabled=TaskDetailState.timeline_is_live,
+        ),
+        align="center",
+        justify="end",
+        wrap="wrap",
+        gap="0.4rem",
     )
 
 
@@ -182,9 +241,10 @@ def task_details_page() -> rx.Component:
                 ),
             ),
             section_card(
-                timeline_strip(TaskDetailState.task["recent_runs_timeline"]),
+                timeline_strip(TaskDetailState.timeline["strip"]),
                 title="Recent Runs",
-                subtitle="Run activity across the last two days for the selected task.",
+                subtitle=TaskDetailState.timeline["description"],
+                actions=_timeline_navigator(),
             ),
             section_card(
                 rx.flex(

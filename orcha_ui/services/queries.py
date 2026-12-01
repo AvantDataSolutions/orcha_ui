@@ -16,7 +16,11 @@ from sqlalchemy.engine import Row
 from orcha.core import database, scheduler, tables, tasks, thread_monitor
 from orcha.utils import kvdb
 from orcha.utils.log import LogManager
-from orcha_ui.constants import NODE_KIND_COLORS
+from orcha_ui.constants import (
+    NODE_KIND_COLORS,
+    TASK_TIMELINE_DEFAULT_WINDOW,
+    TASK_TIMELINE_WINDOWS,
+)
 from orcha_ui.services.formatting import (
     format_dt,
     parse_local_dt,
@@ -51,6 +55,7 @@ from orcha_ui.services.types import (
     SchedulerSummary,
     TaskDetailField,
     TaskDetailQueryResult,
+    TaskRunTimeline,
     ThreadInstanceGroup,
     ThreadRow,
     ThreadsQueryResult,
@@ -78,6 +83,9 @@ _THREAD_UNHEALTHY_STATES = {"errored", "stalled", "crashed"}
 
 # Number of runs shown in the strip on each overview task card.
 _OVERVIEW_CARD_RUNS = 10
+# Most runs listed in a task's run history, and drawn on its Recent Runs timeline.
+_TASK_HISTORY_MAX_RUNS = 200
+_TASK_TIMELINE_MAX_RUNS = 500
 
 # What drawing a run's box needs: a full run, or a row holding just those columns.
 RunLike = tasks.RunItem | Row[Any]
@@ -331,13 +339,12 @@ def get_task_detail_payload(
             "task": None,
         }
 
-    all_runs = tasks.RunItem.get_all(
+    history_runs = tasks.RunItem.get_all(
         task=task,
         since=dt.now() - td(days=2),
+        max_count=_TASK_HISTORY_MAX_RUNS,
         schedule=None,
     )
-    all_runs.sort(key=lambda run: run.scheduled_time)
-    all_runs = all_runs[-200:]
 
     schedule_options: list[ScheduleOption] = []
     schedule_cards: list[ScheduleCard] = []
@@ -439,7 +446,7 @@ def get_task_detail_payload(
             "end_time": format_dt(run.end_time),
             "href": f"/run_details/{run.run_idk}",
         }
-        for run in sorted(all_runs, key=lambda run: run.scheduled_time, reverse=True)
+        for run in sorted(history_runs, key=lambda run: run.scheduled_time, reverse=True)
     ]
 
     return {
@@ -462,15 +469,88 @@ def get_task_detail_payload(
             "schedule_options": schedule_options,
             "default_schedule_value": str(schedule_options[0]["value"]),
             "manual_config_text": schedule_options[0]["config_text"],
-            "recent_runs_timeline": build_run_timeline_data(
-                all_runs=all_runs,
-                display_start_time=dt.now() - td(days=2),
-                display_end_time=dt.now(),
-                display_count=200,
-            ),
             "run_history_rows": run_history_rows,
         },
     }
+
+
+def task_timeline_span(window: str) -> td:
+    hours, _name = TASK_TIMELINE_WINDOWS.get(window, TASK_TIMELINE_WINDOWS[TASK_TIMELINE_DEFAULT_WINDOW])
+    return td(hours=hours)
+
+
+def shift_timeline_end(window: str, window_end: dt | None, steps: int, now: dt) -> dt | None:
+    """
+    Move a Recent Runs window by whole windows: back for a negative number of
+    steps, forward for a positive one. None means the window ends now, and a
+    window moved up to or past now becomes that again.
+    """
+    end = (window_end or now) + task_timeline_span(window) * steps
+    return None if end >= now else end
+
+
+def get_task_run_timeline(task_id: str | None, window: str, window_end: dt | None) -> TaskRunTimeline:
+    """
+    The task's runs scheduled in one window of time, ending at window_end or, when
+    that is None, now.
+    """
+    now = dt.now()
+    if window_end is not None and window_end >= now:
+        window_end = None
+    end = window_end or now
+    start = end - task_timeline_span(window)
+    # One past the limit, to tell a full window from one that was cut short.
+    runs = _fetch_timeline_runs(task_id, start, end, _TASK_TIMELINE_MAX_RUNS + 1) if task_id else []
+    return build_task_run_timeline(runs, window=window, start=start, end=end, live=window_end is None)
+
+
+def build_task_run_timeline(
+    runs: list[RunLike],
+    *,
+    window: str,
+    start: dt,
+    end: dt,
+    live: bool,
+    max_runs: int = _TASK_TIMELINE_MAX_RUNS,
+) -> TaskRunTimeline:
+    newest = sorted(runs, key=lambda run: run.scheduled_time, reverse=True)[:max_runs]
+    strip = build_run_timeline_data(all_runs=newest, display_start_time=start, display_end_time=end)
+    strip["empty_text"] = "No runs in this window"
+    _hours, name = TASK_TIMELINE_WINDOWS.get(window, TASK_TIMELINE_WINDOWS[TASK_TIMELINE_DEFAULT_WINDOW])
+    if live:
+        description = f"Run activity across the last {name} for the selected task."
+    else:
+        description = f"Run activity across the {name} up to {format_dt(end)} for the selected task."
+    return {
+        "strip": strip,
+        "description": description,
+        "limit_note": f"Showing max {max_runs} runs" if len(runs) > max_runs else "",
+    }
+
+
+def _fetch_timeline_runs(task_id: str, start: dt, end: dt, limit: int) -> list[Row[Any]]:
+    """The newest runs of a task scheduled in [start, end), only the columns a timeline draws."""
+    runs = tables.runs
+    query = (
+        select(
+            runs.c.run_idk,
+            runs.c.scheduled_time,
+            runs.c.start_time,
+            runs.c.end_time,
+            runs.c.last_active,
+            runs.c.status,
+            runs.c.progress,
+        )
+        .where(
+            runs.c.task_idf == task_id,
+            runs.c.scheduled_time >= start,
+            runs.c.scheduled_time < end,
+        )
+        .order_by(runs.c.scheduled_time.desc())
+        .limit(limit)
+    )
+    with database.session_maker.begin() as session:
+        return list(session.execute(query))
 
 
 def get_task_schedule_config(task_id: str | None, schedule_id: str | None) -> str:
@@ -1842,7 +1922,7 @@ def build_compact_run_slices(task_runs: list[RunLike]) -> RunSliceData:
 
 def build_run_timeline_data(
     *,
-    all_runs: list[tasks.RunItem],
+    all_runs: list[RunLike],
     display_start_time: dt,
     display_end_time: dt,
     display_count: int | None = None,
@@ -2059,7 +2139,7 @@ def _build_overview_task_card(
     }
 
 
-def _run_bounds(run: tasks.RunItem) -> tuple[dt, dt]:
+def _run_bounds(run: RunLike) -> tuple[dt, dt]:
     """Effective [start, end] used to both size and position a run on the timeline."""
     start_time = run.start_time if run.start_time is not None else run.scheduled_time
     if run.end_time is not None:
@@ -2076,9 +2156,9 @@ def _run_bounds(run: tasks.RunItem) -> tuple[dt, dt]:
 
 
 def _stack_runs(
-    runs: list[tasks.RunItem],
+    runs: list[RunLike],
     min_slot: td,
-) -> list[tuple[tasks.RunItem, int, int]]:
+) -> list[tuple[RunLike, int, int]]:
     """
     Return (run, lane, lane_count) for each run, ordered by start time so that
     later runs are drawn on top.
@@ -2087,8 +2167,8 @@ def _stack_runs(
     into lanes so one doesn't hide another. A run that overlaps nothing has a lane
     count of 1 and so keeps the full height.
     """
-    placed: list[tuple[tasks.RunItem, int, int]] = []
-    cluster: list[tuple[tasks.RunItem, int]] = []
+    placed: list[tuple[RunLike, int, int]] = []
+    cluster: list[tuple[RunLike, int]] = []
     lane_ends: list[dt] = []
 
     def close_cluster() -> None:

@@ -135,8 +135,15 @@ class TaskDetailPayload(TypedDict):
     schedule_options: list[ScheduleOption]
     default_schedule_value: str
     manual_config_text: str
-    recent_runs_timeline: RunSliceData
     run_history_rows: list[RunHistoryRow]
+
+
+class TaskRunTimeline(TypedDict):
+    # The Recent Runs card on the task page, for one window of time.
+    strip: RunSliceData
+    description: str
+    # Set only when the window held more runs than the strip draws.
+    limit_note: str
 
 
 class RunDetailPayload(TypedDict):
